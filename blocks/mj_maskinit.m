@@ -27,6 +27,28 @@
 %  14: SEG_OUT_OPTION_INDEX - segmentationOutOption (0/1) [NEW]
 %  15: CAM_WIDTH_INDEX      - camWidth (0 = use MJCF) [NEW]
 %  16: CAM_HEIGHT_INDEX     - camHeight (0 = use MJCF) [NEW]
+%  17: TIME_OUT_OPTION_INDEX       - timeOutOn (0/1)
+%  18: KEY_STATE_OUT_OPTION_INDEX  - keyStateOutOn (0/1)
+%  19: FULL_STATE_OUT_OPTION_INDEX - fullStateOutOn (0/1)
+%  20: INIT_STATE_IN_OPTION_INDEX  - initStateMode (0 none, 1 keyframe, 2 mjSTATE_INTEGRATION)
+%  21: PAUSE_IN_OPTION_INDEX       - pauseInOn (0/1)
+%  22: RESET_IN_OPTION_INDEX       - resetInOn (0/1)
+%  23: KEY_STATE_LENGTH_INDEX      - keyStateLength
+%  24: FULL_STATE_LENGTH_INDEX     - fullStateLength
+%
+% Simulation control / state options (Simulation Control tab):
+%   - timeOutOption:     'time' outport (MuJoCo d->time, drives ROS 2 /clock)
+%   - stateOutOption:    'None' | 'Keyframe bus' | 'Full state vector' | 'Both'
+%                        'state' outport (bus, <key> layout) and/or 'fullState'
+%                        outport (mjSTATE_INTEGRATION vector, bit-exact continuation)
+%   - initStateInOption: 'None' | 'Keyframe vector' | 'Full state vector'
+%                        'initState' inport, applied at start and on every reset
+%   - pauseInOption:     'pause' inport, nonzero holds the physics (time stops)
+%   - resetInOption:     'reset' inport, rising edge resets to initState (if
+%                        enabled) or to the selected keyframe / model defaults
+%
+% Note: when an optional port is disabled the port is removed from the block,
+% which deletes any lines connected to it in the parent model.
 %
 mjBlk = gcb;
 xmlFile = resolveXmlPath(xmlFile);
@@ -179,6 +201,72 @@ assignin('base','sampleTime', sampleTime);
 set_param(mjBlk, 'sampleTime', num2str(sampleTime));
 
 mo.getDialogControl('sampleTimeText').Prompt = ['Sample Time: ', num2str(sampleTime)];
+
+%% Simulation control and state I/O
+% Variables below (timeOutOn ... fullStateLength) are consumed by the S-Function parameters.
+% keyStateLength/fullStateLength/stateDims are computed in the mask initialization.
+timeOutOn = double(strcmp(get_param(mjBlk, 'timeOutOption'), 'on'));
+stateOutSel = get_param(mjBlk, 'stateOutOption');
+keyStateOutOn = double(any(strcmp(stateOutSel, {'Keyframe bus', 'Both'})));
+fullStateOutOn = double(any(strcmp(stateOutSel, {'Full state vector', 'Both'})));
+switch get_param(mjBlk, 'initStateInOption')
+    case 'Keyframe vector'
+        initStateMode = 1;
+    case 'Full state vector'
+        initStateMode = 2;
+    otherwise
+        initStateMode = 0;
+end
+pauseInOn = double(strcmp(get_param(mjBlk, 'pauseInOption'), 'on'));
+resetInOn = double(strcmp(get_param(mjBlk, 'resetInOption'), 'on'));
+
+% Optional inports are numbered after the control inport
+inPortIndex = 1;
+if strcmp(get_param([mjBlk '/u'], 'BlockType'), 'Inport')
+    inPortIndex = 2;
+end
+inPortIndex = setOptionalPort(mjBlk, 'initState', initStateMode ~= 0, 'in', inPortIndex);
+if initStateMode == 1
+    set_param([mjBlk '/initState'], 'PortDimensions', num2str(keyStateLength));
+elseif initStateMode == 2
+    set_param([mjBlk '/initState'], 'PortDimensions', num2str(fullStateLength));
+end
+inPortIndex = setOptionalPort(mjBlk, 'pause', pauseInOn, 'in', inPortIndex);
+setOptionalPort(mjBlk, 'reset', resetInOn, 'in', inPortIndex);
+
+portIndex = setOptionalPort(mjBlk, 'time', timeOutOn, 'out', portIndex);
+stateToBusPath = [mjBlk, '/stateToBus'];
+if keyStateOutOn
+    stateBus = mj_statebus(stateDims);
+    set_param(stateToBusPath, 'Commented', 'off');
+    set_param([stateToBusPath '/blankSensorBus'], 'OutDataTypeStr', ['Bus: ', stateBus]);
+    set_param([stateToBusPath '/parser'], 'OutputBusName', stateBus);
+else
+    set_param(stateToBusPath, 'Commented', 'through');
+end
+portIndex = setOptionalPort(mjBlk, 'state', keyStateOutOn, 'out', portIndex);
+setOptionalPort(mjBlk, 'fullState', fullStateOutOn, 'out', portIndex);
+
+function nextIndex = setOptionalPort(blk, name, enabled, direction, portIndex)
+    nextIndex = portIndex;
+    if strcmp(direction, 'in')
+        if enabled
+            replacer(blk, name, 'simulink/Sources/In1');
+            set_param([blk, '/', name], 'Port', num2str(portIndex));
+            nextIndex = portIndex + 1;
+        else
+            replacer(blk, name, 'simulink/Sources/Ground');
+        end
+    else
+        if enabled
+            replacer(blk, name, 'simulink/Sinks/Out1');
+            set_param([blk, '/', name], 'Port', num2str(portIndex));
+            nextIndex = portIndex + 1;
+        else
+            replacer(blk, name, 'simulink/Sinks/Terminator');
+        end
+    end
+end
 
 function replacer(blk, oldname, newtype)
     oldpath = [blk, '/', oldname];

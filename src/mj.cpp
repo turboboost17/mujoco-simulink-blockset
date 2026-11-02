@@ -381,6 +381,74 @@ void MujocoModelInstance::step(std::vector<double> u)
     dMutex.unlock();
 }
 
+int MujocoModelInstance::stateSize(int sig)
+{
+    return mj_stateSize(m, static_cast<unsigned int>(sig));
+}
+
+void MujocoModelInstance::getState(double *state, int sig)
+{
+    std::lock_guard<std::mutex> lock(dMutex);
+    mj_getState(m, d, state, static_cast<unsigned int>(sig));
+}
+
+void MujocoModelInstance::resetToState(const double *state, int sig, int key)
+{
+    std::lock_guard<std::mutex> lock(dMutex);
+    if (key >= 0 && key < m->nkey)
+    {
+        mj_resetDataKeyframe(m, d, key);
+    }
+    else
+    {
+        mj_resetData(m, d);
+    }
+    mj_setState(m, d, state, static_cast<unsigned int>(sig));
+    mj_forward(m, d);
+}
+
+void MujocoModelInstance::reset(int key)
+{
+    std::lock_guard<std::mutex> lock(dMutex);
+    if (key >= 0 && key < m->nkey)
+    {
+        mj_resetDataKeyframe(m, d, key);
+    }
+    else
+    {
+        mj_resetData(m, d);
+    }
+    mj_forward(m, d);
+}
+
+int MujocoModelInstance::findKeyframe(const std::string &nameOrIndex)
+{
+    if (nameOrIndex.empty())
+    {
+        return -1;
+    }
+    for (int i = 0; i < m->nkey; ++i)
+    {
+        if (nameOrIndex == std::string(m->names + m->name_keyadr[i]))
+        {
+            return i;
+        }
+    }
+    char *endptr = nullptr;
+    long idx = std::strtol(nameOrIndex.c_str(), &endptr, 10);
+    if (endptr != nameOrIndex.c_str() && *endptr == '\0' && idx >= 0 && idx < m->nkey)
+    {
+        return static_cast<int>(idx);
+    }
+    return -1;
+}
+
+double MujocoModelInstance::getTime()
+{
+    std::lock_guard<std::mutex> lock(dMutex);
+    return d->time;
+}
+
 std::vector<double> MujocoModelInstance::getSensor(unsigned index)
 {
     std::vector<double> sensorData;

@@ -137,6 +137,21 @@ public:
 
     void step(std::vector<double> u);
     std::vector<double> getSensor(unsigned index);
+
+    // State API (wraps mj_stateSize/mj_getState/mj_setState). Thread safe via dMutex.
+    // KEYFRAME_STATE_SIG matches the <key> element layout: time, qpos, qvel, act, ctrl, mpos, mquat
+    static constexpr int KEYFRAME_STATE_SIG = mjSTATE_TIME | mjSTATE_QPOS | mjSTATE_QVEL | mjSTATE_ACT |
+                                              mjSTATE_CTRL | mjSTATE_MOCAP_POS | mjSTATE_MOCAP_QUAT;
+    static constexpr int FULL_STATE_SIG = mjSTATE_INTEGRATION;
+    int stateSize(int sig);
+    void getState(double *state, int sig);
+    // Resets data (to keyframe when key >= 0), applies state and recomputes derived quantities
+    void resetToState(const double *state, int sig, int key = -1);
+    // Resets data to keyframe key (or model defaults when key < 0) and recomputes derived quantities
+    void reset(int key = -1);
+    // Finds a keyframe by name, or by numeric index string. Returns -1 when not found
+    int findKeyframe(const std::string &nameOrIndex);
+    double getTime();
     size_t getCameraRGB(uint8_t *buffer, size_t maxBufferSize = 0);
     size_t getCameraDepth(float *buffer, size_t maxBufferSize = 0);
     size_t getCameraSegmentation(uint8_t *buffer, size_t maxBufferSize = 0);

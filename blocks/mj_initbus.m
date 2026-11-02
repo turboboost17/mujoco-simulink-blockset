@@ -1,4 +1,4 @@
-function [a,b,c,d,e,f] = mj_initbus(xmlPath, camWidths, camHeights)
+function [a,b,c,d,e,f,g] = mj_initbus(xmlPath, camWidths, camHeights)
 % Copyright 2022-2023 The MathWorks, Inc.
 % mj_initbus_mex only reads model metadata and creates buses. Keep it in the
 % MATLAB process so model/plugin loading uses the same environment as the
@@ -22,7 +22,11 @@ if nargin < 3
 end
 
 xmlPath = resolveXmlPath(xmlPath);
-[a,b,c,d,e,f] = mj_initbus_mex(xmlPath, camWidths, camHeights);
+if nargout > 6
+    [a,b,c,d,e,f,g] = mj_initbus_mex(xmlPath, camWidths, camHeights);
+else
+    [a,b,c,d,e,f] = mj_initbus_mex(xmlPath, camWidths, camHeights);
+end
 end
 
 function resolvedPath = resolveXmlPath(xmlPath)

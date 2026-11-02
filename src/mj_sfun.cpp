@@ -10,7 +10,7 @@
 #include <vector>
 #include <mutex>
 #include <memory>
-
+#include <algorithm>
 #ifdef __linux__
 #include <unistd.h>
 #include <linux/limits.h>
@@ -42,12 +42,23 @@ typedef enum {
     SEG_OUT_OPTION_INDEX,
     CAM_WIDTH_INDEX,
     CAM_HEIGHT_INDEX,
+    TIME_OUT_OPTION_INDEX,        // 0/1 - expose simulation time output
+    KEY_STATE_OUT_OPTION_INDEX,   // 0/1 - expose keyframe-layout state output
+    FULL_STATE_OUT_OPTION_INDEX,  // 0/1 - expose mjSTATE_INTEGRATION state output
+    INIT_STATE_IN_OPTION_INDEX,   // 0=none, 1=keyframe layout, 2=mjSTATE_INTEGRATION
+    PAUSE_IN_OPTION_INDEX,        // 0/1 - expose pause input
+    RESET_IN_OPTION_INDEX,        // 0/1 - expose reset input (rising edge)
+    KEY_STATE_LENGTH_INDEX,       // mj_stateSize(KEYFRAME_STATE_SIG)
+    FULL_STATE_LENGTH_INDEX,      // mj_stateSize(mjSTATE_INTEGRATION)
     PARAM_COUNT
 } paramIdx;
 
 // Input indices
 typedef enum {
     CONTROL_PORT_INDEX = 0,
+    INIT_STATE_PORT_INDEX,
+    PAUSE_PORT_INDEX,
+    RESET_PORT_INDEX,
     INPORT_COUNT
 } inportIndex;
 
@@ -57,13 +68,31 @@ typedef enum {
     RGB_PORT_INDEX,
     DEPTH_PORT_INDEX,
     SEGMENTATION_PORT_INDEX,
+    TIME_PORT_INDEX,
+    KEY_STATE_PORT_INDEX,
+    FULL_STATE_PORT_INDEX,
     OUTPORT_COUNT
 } outportIndex;
+
+typedef enum
+{
+    INIT_STATE_NONE = 0,
+    INIT_STATE_KEYFRAME,
+    INIT_STATE_FULL
+} initStateModeEnum;
 
 typedef enum 
 {
     MI_IW_IDX=0,
     MG_IW_IDX,
+    KEYFRAME_IW_IDX,     // keyframe index selected by mask (-1 for model defaults)
+    INIT_DONE_IW_IDX,    // initial state input has been applied
+    RESET_PREV_IW_IDX,   // previous reset input level (rising edge detection)
+    INIT_MODE_IW_IDX,    // cached INIT_STATE_IN_OPTION
+    PAUSE_ON_IW_IDX,     // cached PAUSE_IN_OPTION
+    RESET_ON_IW_IDX,     // cached RESET_IN_OPTION
+    KEY_OUT_ON_IW_IDX,   // cached KEY_STATE_OUT_OPTION
+    FULL_OUT_ON_IW_IDX,  // cached FULL_STATE_OUT_OPTION
     IWORK_COUNT
 }iWorkIndex;
 
@@ -308,6 +337,26 @@ int getIntParam(SimStruct *S, int index)
     return static_cast<int>(param);
 }
 
+// Optional ports are always present on the S-Function. Disabled ports have width 1 and are
+// terminated/grounded by the mask; enabled ports have their exact width (no dummy element).
+int optionalPortWidth(SimStruct *S, int optionIndex, int lengthIndex)
+{
+    if (getIntParam(S, optionIndex) == 0) return 1;
+    int len = getIntParam(S, lengthIndex);
+    return len > 0 ? len : 1;
+}
+
+int initStatePortWidth(SimStruct *S)
+{
+    switch (getIntParam(S, INIT_STATE_IN_OPTION_INDEX))
+    {
+        case INIT_STATE_KEYFRAME: return std::max(1, getIntParam(S, KEY_STATE_LENGTH_INDEX));
+        case INIT_STATE_FULL: return std::max(1, getIntParam(S, FULL_STATE_LENGTH_INDEX));
+        default: return 1;
+    }
+}
+
+
 // MODEL INIT ---------------------------------------------------------
 static void mdlInitializeSizes(SimStruct *S)
 {
@@ -360,6 +409,22 @@ static void mdlInitializeSizes(SimStruct *S)
     ssSetInputPortComplexSignal(S, CONTROL_PORT_INDEX, COMPLEX_NO);
     ssSetInputPortDataType(S, CONTROL_PORT_INDEX, SS_DOUBLE);
 
+    // Initial state input is applied at the first output and on every reset, so it must feed through
+    bool initStateOn = getIntParam(S, INIT_STATE_IN_OPTION_INDEX) != INIT_STATE_NONE;
+    bool resetOn = getIntParam(S, RESET_IN_OPTION_INDEX) != 0;
+    ssSetInputPortWidth(S, INIT_STATE_PORT_INDEX, initStatePortWidth(S));
+    ssSetInputPortDirectFeedThrough(S, INIT_STATE_PORT_INDEX, initStateOn ? 1 : 0);
+    ssSetInputPortWidth(S, PAUSE_PORT_INDEX, 1);
+    ssSetInputPortDirectFeedThrough(S, PAUSE_PORT_INDEX, 0);
+    ssSetInputPortWidth(S, RESET_PORT_INDEX, 1);
+    ssSetInputPortDirectFeedThrough(S, RESET_PORT_INDEX, resetOn ? 1 : 0);
+    for (int port = INIT_STATE_PORT_INDEX; port < INPORT_COUNT; port++)
+    {
+        ssSetInputPortComplexSignal(S, port, COMPLEX_NO);
+        ssSetInputPortDataType(S, port, SS_DOUBLE);
+        ssSetInputPortRequiredContiguous(S, port, 0);
+    }
+
     // sensor output
     if (!ssSetNumOutputPorts(S, OUTPORT_COUNT)) return;
 
@@ -374,6 +439,14 @@ static void mdlInitializeSizes(SimStruct *S)
     ssSetOutputPortDataType(S, RGB_PORT_INDEX, SS_UINT8);
     ssSetOutputPortDataType(S, DEPTH_PORT_INDEX, SS_SINGLE);
     ssSetOutputPortDataType(S, SEGMENTATION_PORT_INDEX, SS_UINT8);
+
+    // simulation control/state outputs
+    ssSetOutputPortWidth(S, TIME_PORT_INDEX, 1);
+    ssSetOutputPortWidth(S, KEY_STATE_PORT_INDEX, optionalPortWidth(S, KEY_STATE_OUT_OPTION_INDEX, KEY_STATE_LENGTH_INDEX));
+    ssSetOutputPortWidth(S, FULL_STATE_PORT_INDEX, optionalPortWidth(S, FULL_STATE_OUT_OPTION_INDEX, FULL_STATE_LENGTH_INDEX));
+    ssSetOutputPortDataType(S, TIME_PORT_INDEX, SS_DOUBLE);
+    ssSetOutputPortDataType(S, KEY_STATE_PORT_INDEX, SS_DOUBLE);
+    ssSetOutputPortDataType(S, FULL_STATE_PORT_INDEX, SS_DOUBLE);
 
     // INITIALIZE WORK VECTORS
     ssSetNumIWork(S, (int)IWORK_COUNT);
@@ -441,41 +514,43 @@ static void mdlStart(SimStruct *S)
        ssSetLocalErrorStatus(S,"Unable to initialize model instance data in mdlStart");
        return;
     }
+
+    // STATE PORT SIZE VALIDATION (mask computes sizes from the XML; guard against stale masks)
+    {
+        auto &miTemp = sd.mi[miIndex];
+        bool keyUsed = getIntParam(S, KEY_STATE_OUT_OPTION_INDEX) != 0 ||
+                       getIntParam(S, INIT_STATE_IN_OPTION_INDEX) == INIT_STATE_KEYFRAME;
+        bool fullUsed = getIntParam(S, FULL_STATE_OUT_OPTION_INDEX) != 0 ||
+                        getIntParam(S, INIT_STATE_IN_OPTION_INDEX) == INIT_STATE_FULL;
+        if ((keyUsed && getIntParam(S, KEY_STATE_LENGTH_INDEX) != miTemp->stateSize(MujocoModelInstance::KEYFRAME_STATE_SIG)) ||
+            (fullUsed && getIntParam(S, FULL_STATE_LENGTH_INDEX) != miTemp->stateSize(MujocoModelInstance::FULL_STATE_SIG)))
+        {
+            ssSetLocalErrorStatus(S, "MuJoCo state length does not match the model. Update the block mask (Ctrl+D) after changing the XML.");
+            return;
+        }
+    }
     
     // KEYFRAME INITIALIZATION
+    int keyframeIndex = -1;
     if (ssGetSFcnParamsCount(S) > KEYFRAME_PARAM_INDEX)
     {
         const mxArray *keyframeParam = ssGetSFcnParam(S, KEYFRAME_PARAM_INDEX);
         char keyframeName[PARAM_STRING_LIMIT];
         mxGetString(keyframeParam, keyframeName, PARAM_STRING_LIMIT - 1);
-        int keyframeIndex = -1;
-        mjModel *m = sd.mi[miIndex]->get_m();
-        mjData *d = sd.mi[miIndex]->get_d();
-        // Try to find keyframe by name
-        for (int i = 0; i < m->nkey; ++i)
+        keyframeIndex = sd.mi[miIndex]->findKeyframe(keyframeName);
+        if (keyframeIndex >= 0)
         {
-            const char *kfName = m->names + m->name_keyadr[i];
-            if (strcmp(kfName, keyframeName) == 0)
-            {
-                keyframeIndex = i;
-                break;
-            }
-        }
-        // If not found by name, try to interpret as index
-        if (keyframeIndex == -1)
-        {
-            char *endptr = nullptr;
-            long idx = strtol(keyframeName, &endptr, 10);
-            if (endptr != keyframeName && idx >= 0 && idx < m->nkey)
-            {
-                keyframeIndex = static_cast<int>(idx);
-            }
-        }
-        if (keyframeIndex >= 0 && keyframeIndex < m->nkey)
-        {
-            mj_resetDataKeyframe(m, d, keyframeIndex);
+            mj_resetDataKeyframe(sd.mi[miIndex]->get_m(), sd.mi[miIndex]->get_d(), keyframeIndex);
         }
     }
+    ssSetIWorkValue(S, KEYFRAME_IW_IDX, keyframeIndex);
+    ssSetIWorkValue(S, INIT_DONE_IW_IDX, 0);
+    ssSetIWorkValue(S, RESET_PREV_IW_IDX, 0);
+    ssSetIWorkValue(S, INIT_MODE_IW_IDX, getIntParam(S, INIT_STATE_IN_OPTION_INDEX));
+    ssSetIWorkValue(S, PAUSE_ON_IW_IDX, getIntParam(S, PAUSE_IN_OPTION_INDEX) != 0);
+    ssSetIWorkValue(S, RESET_ON_IW_IDX, getIntParam(S, RESET_IN_OPTION_INDEX) != 0);
+    ssSetIWorkValue(S, KEY_OUT_ON_IW_IDX, getIntParam(S, KEY_STATE_OUT_OPTION_INDEX) != 0);
+    ssSetIWorkValue(S, FULL_OUT_ON_IW_IDX, getIntParam(S, FULL_STATE_OUT_OPTION_INDEX) != 0);
     {
         // INIT CAMERA RENDER INTERVAL
         const mxArray *paramMx = ssGetSFcnParam(S, CAMERA_SAMPLETIME_INDEX);
@@ -630,6 +705,16 @@ static void mdlUpdate(SimStruct *S, int_T tid)
     }
 
     auto &miTemp = sd.mi[miIndex]; 
+
+    // Paused: hold the state (time does not advance)
+    if (ssGetIWorkValue(S, PAUSE_ON_IW_IDX))
+    {
+        InputRealPtrsType pausePtr = ssGetInputPortRealSignalPtrs(S, PAUSE_PORT_INDEX);
+        if (*pausePtr[0] != 0.0)
+        {
+            return;
+        }
+    }
 
     // Step the simulation by one discrete time step. Outputs (sensors and camera) get reflected in the next step
     miTemp->step(uVec);
@@ -787,6 +872,61 @@ static void mdlOutputs(SimStruct *S, int_T tid)
     }
 
     auto &miTemp = sd.mi[miIndex]; 
+
+    // INITIAL STATE / RESET (applied before outputs so they reflect the new state in this step)
+    {
+        int initMode = ssGetIWorkValue(S, INIT_MODE_IW_IDX);
+        bool initOn = initMode != INIT_STATE_NONE;
+        bool resetEdge = false;
+        if (ssGetIWorkValue(S, RESET_ON_IW_IDX))
+        {
+            InputRealPtrsType resetPtr = ssGetInputPortRealSignalPtrs(S, RESET_PORT_INDEX);
+            int resetNow = (*resetPtr[0] != 0.0) ? 1 : 0;
+            resetEdge = resetNow && !ssGetIWorkValue(S, RESET_PREV_IW_IDX);
+            ssSetIWorkValue(S, RESET_PREV_IW_IDX, resetNow);
+        }
+        bool firstCall = !ssGetIWorkValue(S, INIT_DONE_IW_IDX);
+        ssSetIWorkValue(S, INIT_DONE_IW_IDX, 1);
+        int keyIndex = ssGetIWorkValue(S, KEYFRAME_IW_IDX);
+
+        if (initOn && (firstCall || resetEdge))
+        {
+            int width = ssGetInputPortWidth(S, INIT_STATE_PORT_INDEX);
+            InputRealPtrsType xPtrs = ssGetInputPortRealSignalPtrs(S, INIT_STATE_PORT_INDEX);
+            vector<double> x0(width);
+            for (int i = 0; i < width; i++) x0[i] = *xPtrs[i];
+            int sig = (initMode == INIT_STATE_FULL) ? MujocoModelInstance::FULL_STATE_SIG : MujocoModelInstance::KEYFRAME_STATE_SIG;
+            miTemp->resetToState(x0.data(), sig, keyIndex);
+            miTemp->lastRenderTime = miTemp->get_d()->time - miTemp->cameraRenderInterval;
+        }
+        else if (resetEdge)
+        {
+            miTemp->reset(keyIndex);
+            miTemp->lastRenderTime = miTemp->get_d()->time - miTemp->cameraRenderInterval;
+        }
+    }
+
+    // Simulation time and state outputs
+    {
+        real_T *tOut = ssGetOutputPortRealSignal(S, TIME_PORT_INDEX);
+        tOut[0] = miTemp->getTime();
+        if (ssGetIWorkValue(S, KEY_OUT_ON_IW_IDX))
+        {
+            miTemp->getState(ssGetOutputPortRealSignal(S, KEY_STATE_PORT_INDEX), MujocoModelInstance::KEYFRAME_STATE_SIG);
+        }
+        else
+        {
+            ssGetOutputPortRealSignal(S, KEY_STATE_PORT_INDEX)[0] = 0.0;
+        }
+        if (ssGetIWorkValue(S, FULL_OUT_ON_IW_IDX))
+        {
+            miTemp->getState(ssGetOutputPortRealSignal(S, FULL_STATE_PORT_INDEX), MujocoModelInstance::FULL_STATE_SIG);
+        }
+        else
+        {
+            ssGetOutputPortRealSignal(S, FULL_STATE_PORT_INDEX)[0] = 0.0;
+        }
+    }
     
     // Copy sensors to output
     real_T *y = ssGetOutputPortRealSignal(S, SENSOR_PORT_INDEX);

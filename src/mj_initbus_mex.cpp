@@ -111,6 +111,17 @@ class MexFunction: public matlab::mex::Function
         ArrayDimensions lengthOutputdim{5, 1};
         outputs[outputIndex++] = af.createArray<uint32_t>(lengthOutputdim, {ci.count, si.scalarCount, cami.rgbLength, cami.depthLength, cami.segLength});
 
+        // state dimensions: [nq nv na nu nmocap keyStateLength fullStateLength]
+        if (outputs.size() > static_cast<size_t>(outputIndex))
+        {
+            mjModel *m = mi->get_m();
+            outputs[outputIndex++] = af.createArray<double>({1, 7}, {
+                static_cast<double>(m->nq), static_cast<double>(m->nv), static_cast<double>(m->na),
+                static_cast<double>(m->nu), static_cast<double>(m->nmocap),
+                static_cast<double>(mi->stateSize(MujocoModelInstance::KEYFRAME_STATE_SIG)),
+                static_cast<double>(mi->stateSize(MujocoModelInstance::FULL_STATE_SIG))});
+        }
+
         // displayOnMATLAB(stream);   
 
     }
