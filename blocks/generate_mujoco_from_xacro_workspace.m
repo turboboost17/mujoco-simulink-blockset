@@ -18,13 +18,31 @@ function result = generate_mujoco_from_xacro_workspace(xacroFile, varargin)
 %       GripperMujocoDir     - Explicit path to the gripper mujoco folder
 %                              (overrides the automatic search)
 %       Joints               - Cellstr of actuated joint names. Empty triggers
-%                              auto-detection from the compiled MJCF.
+%                              auto-detection: the <ros2_control> joints when
+%                              present, else every joint in the compiled MJCF.
 %       ImuFrame             - URDF/MJCF body that receives the IMU site/sensors
 %       ForceTorqueFrame     - URDF/MJCF body that receives the force-torque
 %                              site/sensors
 %       UnresolvedArgPolicy  - 'error' | 'warn' | 'empty'
 %       ForceRebuild         - Ignore existing cache when true
 %       KeepIntermediate     - Keep temporary xacro->urdf temp folder
+%
+%   Generated names follow mujoco_ros2_control conventions: each actuator is
+%   named after its joint, force-torque sensors are <name>_force/_torque and
+%   IMU sensors are <name>_quat/_gyro/_accel (defaults "force_torque" and
+%   "imu").
+%
+%   Optional URDF blocks (used when present, ignored otherwise):
+%       <ros2_control>   - Joint command_interface selects the actuator type
+%                          (position -> <position>, velocity -> <velocity>,
+%                          effort -> <motor>). Sensor params mujoco_type,
+%                          mujoco_sensor_name and *_mjcf_suffix set sensor names.
+%       <mujoco_inputs>  - <raw_inputs> and <scene> children are appended to
+%                          the MJCF; <processed_inputs>/<modify_element> sets
+%                          attributes on the named element. Other processed
+%                          inputs are ignored with a warning. A raw <actuator>
+%                          block replaces the generated actuators, and raw
+%                          sensors replace generated sensors of the same name.
 %
 %   RESULT fields:
 %       CacheKey, ArtifactDir, ResolvedUrdfFile, BaseCompiledMjcfFile,
@@ -114,6 +132,7 @@ gripperSpec = localResolveGripperSpec(workspaceRoot, char(p.Results.Gripper), ch
     'KeepTempFiles', true);
 
 copyfile(info.ResolvedUrdfFile, resolvedUrdfFile, 'f');
+robotInputs = localParseRobotInputs(resolvedUrdfFile);
 localEnsureUrdfMujocoCompilerBlock(resolvedUrdfFile);
 
 attachParentLink = '';
@@ -128,12 +147,22 @@ joints = cellstr(p.Results.Joints);
 joints = joints(:)';
 if isempty(joints) || (isscalar(joints) && isempty(joints{1}))
     joints = localParseJointNamesFromMjcf(baseCompiledMjcfFile);
+    if ~isempty(robotInputs.Joints)
+        % <ros2_control> lists the commanded joints; keep MJCF order
+        ros2Names = {robotInputs.Joints.Name};
+        missing = setdiff(ros2Names, joints, 'stable');
+        if ~isempty(missing)
+            warning('mujoco:xacro:ros2ControlJointMissing', ...
+                '<ros2_control> joints not in the MJCF are not actuated: %s', strjoin(missing, ', '));
+        end
+        joints = joints(ismember(joints, ros2Names));
+    end
 end
 
 stagedGripperMjcfFile = localStageGripperMjcf(artifactDir, gripperSpec);
 localAugmentCompiledMjcf(baseCompiledMjcfFile, attachSourceMjcfFile, resolvedUrdfFile, ...
     stagedGripperMjcfFile, gripperSpec, attachParentLink, joints, ...
-    char(p.Results.ImuFrame), char(p.Results.ForceTorqueFrame));
+    char(p.Results.ImuFrame), char(p.Results.ForceTorqueFrame), robotInputs);
 secondCompileOutput = localRunMujocoCompile(compileExe, attachSourceMjcfFile, compiledMjcfFile);
 
 if ~p.Results.KeepIntermediate && isfolder(info.TempRoot)
@@ -164,6 +193,7 @@ manifest.MeshesDir = meshesDir;
 manifest.ManifestJsonFile = manifestJsonFile;
 manifest.CompileExe = compileExe;
 manifest.CompileOutput = struct('FromUrdf', firstCompileOutput, 'WithAttach', secondCompileOutput);
+manifest.ActuatedJoints = joints;
 manifest.GenerateTimestamp = char(datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss'));
 
 localWriteText(manifestJsonFile, jsonencode(manifest, 'PrettyPrint', true));
@@ -178,7 +208,9 @@ if isempty(joints)
 else
     jointsText = strjoin(cellstr(joints), ',');
 end
-keyText = [xacroFile newline xacroText newline argDefaultsText newline char(string(robotiqCompat)) ...
+% Bump when the generated MJCF naming/content changes so stale caches rebuild.
+generatorVersion = 'mjcf-gen-v2';
+keyText = [generatorVersion newline xacroFile newline xacroText newline argDefaultsText newline char(string(robotiqCompat)) ...
     newline char(unresolvedArgPolicy) newline gripper newline jointsText newline imuFrame newline ftFrame];
 key = localSha256Hex(keyText);
 end
@@ -343,15 +375,19 @@ end
 end
 
 function localAugmentCompiledMjcf(inputMjcfFile, outputMjcfFile, urdfFile, gripperMjcfFile, ...
-    gripperSpec, attachParentLink, joints, imuFrame, ftFrame)
+    gripperSpec, attachParentLink, joints, imuFrame, ftFrame, robotInputs)
 textIn = fileread(inputMjcfFile);
 
 [textIn, didInsertFtSite, didInsertImuSite] = localInsertCamerasAndSites(textIn, urdfFile, imuFrame, ftFrame);
 textIn = localAttachGripper(textIn, outputMjcfFile, gripperMjcfFile, gripperSpec, attachParentLink);
 textIn = localInsertDefaultsBlock(textIn);
-textIn = localInsertActuatorBlock(textIn, joints);
+if ~contains(robotInputs.RawInputs, '<actuator')
+    textIn = localInsertActuatorBlock(textIn, joints, robotInputs.Joints);
+end
 textIn = localInsertEqualityBlock(textIn);
-textIn = localInsertSensorBlock(textIn, joints, didInsertFtSite, didInsertImuSite);
+textIn = localInsertSensorBlock(textIn, joints, didInsertFtSite, didInsertImuSite, ...
+    robotInputs.Sensors, robotInputs.RawInputs);
+textIn = localApplyMujocoInputs(textIn, robotInputs);
 
 localWriteText(outputMjcfFile, textIn);
 end
@@ -718,16 +754,37 @@ end
 textOut = textIn;
 end
 
-function textOut = localInsertActuatorBlock(textIn, joints)
+function textOut = localInsertActuatorBlock(textIn, joints, ros2Joints)
+%localInsertActuatorBlock Add one actuator per joint, named after the joint
+%   (mujoco_ros2_control convention). The <ros2_control> command interface
+%   selects the type: position -> <position>, velocity -> <velocity>,
+%   effort -> <motor>; position is the default.
 if contains(textIn, '<actuator>') || isempty(joints)
     textOut = textIn;
     return
 end
 
+ifaceByJoint = containers.Map('KeyType', 'char', 'ValueType', 'char');
+for i = 1:numel(ros2Joints)
+    ifaceByJoint(ros2Joints(i).Name) = ros2Joints(i).CommandInterface;
+end
+
 lines = cell(1, numel(joints) + 2);
 lines{1} = sprintf('\n  <actuator>');
 for i = 1:numel(joints)
-    lines{i + 1} = sprintf('    <position name="%s_ctrl" joint="%s" kp="300" kv="40"/>', joints{i}, joints{i});
+    iface = 'position';
+    if ifaceByJoint.isKey(joints{i})
+        iface = ifaceByJoint(joints{i});
+    end
+    switch iface
+        case 'velocity'
+            elem = sprintf('<velocity name="%s" joint="%s" kv="40"/>', joints{i}, joints{i});
+        case 'effort'
+            elem = sprintf('<motor name="%s" joint="%s"/>', joints{i}, joints{i});
+        otherwise
+            elem = sprintf('<position name="%s" joint="%s" kp="300" kv="40"/>', joints{i}, joints{i});
+    end
+    lines{i + 1} = ['    ' elem];
 end
 k = numel(joints) + 2;
 lines{k} = sprintf('  </actuator>\n');
@@ -748,11 +805,19 @@ function textOut = localInsertEqualityBlock(textIn)
 textOut = textIn;
 end
 
-function textOut = localInsertSensorBlock(textIn, joints, didInsertFtSite, didInsertImuSite)
+function textOut = localInsertSensorBlock(textIn, joints, didInsertFtSite, didInsertImuSite, ros2Sensors, rawInputs)
+%localInsertSensorBlock Add joint, force-torque and IMU sensors.
+%   FTS/IMU names follow mujoco_ros2_control: <name>_force/_torque and
+%   <name>_quat/_gyro/_accel, where <name> and the suffixes come from the
+%   first matching <ros2_control> sensor (defaults: force_torque, imu).
+%   Sensors whose names already appear in raw_inputs are skipped.
 if contains(textIn, '<sensor>')
     textOut = textIn;
     return
 end
+
+fts = localPickRos2Sensor(ros2Sensors, 'fts', 'force_torque', {'_force', '_torque'});
+imu = localPickRos2Sensor(ros2Sensors, 'imu', 'imu', {'_quat', '_gyro', '_accel'});
 
 lines = {};
 lines{end+1} = sprintf('\n  <sensor>');
@@ -761,14 +826,20 @@ for i = 1:numel(joints)
     lines{end+1} = sprintf('    <jointvel name="%s_vel" joint="%s"/>', joints{i}, joints{i}); %#ok<AGROW>
 end
 if didInsertFtSite
-    lines{end+1} = '    <force name="force_torque_force" site="force_torque_site"/>';
-    lines{end+1} = '    <torque name="force_torque_torque" site="force_torque_site"/>';
+    lines{end+1} = sprintf('    <force name="%s%s" site="force_torque_site"/>', fts.Name, fts.Suffixes{1});
+    lines{end+1} = sprintf('    <torque name="%s%s" site="force_torque_site"/>', fts.Name, fts.Suffixes{2});
 end
 if didInsertImuSite
-    lines{end+1} = '    <framequat name="imu_quat" objtype="site" objname="imu_site"/>';
-    lines{end+1} = '    <gyro name="imu_gyro" site="imu_site"/>';
-    lines{end+1} = '    <accelerometer name="imu_acc" site="imu_site"/>';
+    lines{end+1} = sprintf('    <framequat name="%s%s" objtype="site" objname="imu_site"/>', imu.Name, imu.Suffixes{1});
+    lines{end+1} = sprintf('    <gyro name="%s%s" site="imu_site"/>', imu.Name, imu.Suffixes{2});
+    lines{end+1} = sprintf('    <accelerometer name="%s%s" site="imu_site"/>', imu.Name, imu.Suffixes{3});
 end
+keep = true(size(lines));
+for i = 2:numel(lines)
+    nm = regexp(lines{i}, 'name="([^"]+)"', 'tokens', 'once');
+    keep(i) = isempty(regexp(rawInputs, ['\sname="' regexptranslate('escape', nm{1}) '"'], 'once'));
+end
+lines = lines(keep);
 if isscalar(lines)
     textOut = textIn;
     return
@@ -783,6 +854,179 @@ if isempty(closeIdx)
 end
 closeIdx = closeIdx(end);
 textOut = [textIn(1:closeIdx-1) block textIn(closeIdx:end)];
+end
+
+function s = localPickRos2Sensor(ros2Sensors, type, defaultName, defaultSuffixes)
+s = struct('Name', defaultName, 'Suffixes', {defaultSuffixes});
+for i = 1:numel(ros2Sensors)
+    if strcmp(ros2Sensors(i).Type, type)
+        s.Name = ros2Sensors(i).Name;
+        s.Suffixes = ros2Sensors(i).Suffixes;
+        others = {ros2Sensors(strcmp({ros2Sensors.Type}, type)).Name};
+        if numel(others) > 1
+            warning('mujoco:xacro:multipleRos2Sensors', ...
+                'Only one %s site is generated; using <ros2_control> sensor "%s", ignoring: %s', ...
+                type, s.Name, strjoin(others(2:end), ', '));
+        end
+        return
+    end
+end
+end
+
+function inputs = localParseRobotInputs(urdfFile)
+%localParseRobotInputs Read optional <ros2_control> and <mujoco_inputs> blocks.
+%   Joints  - ros2_control joints with a command interface (first one wins)
+%   Sensors - ros2_control IMU/FTS sensors with mujoco_ros2_control naming
+%   RawInputs, SceneInputs - verbatim MJCF fragments
+%   ModifyElements - processed_inputs/modify_element entries
+inputs = struct('Joints', struct('Name', {}, 'CommandInterface', {}), ...
+    'Sensors', struct('Type', {}, 'Name', {}, 'Suffixes', {}), ...
+    'RawInputs', '', 'SceneInputs', '', ...
+    'ModifyElements', struct('Type', {}, 'Name', {}, 'Attributes', {}));
+
+robot = xmlread(urdfFile).getDocumentElement();
+for rc = localChildElements(robot, 'ros2_control')
+    for j = localChildElements(rc{1}, 'joint')
+        cmd = localChildElements(j{1}, 'command_interface');
+        if ~isempty(cmd)
+            inputs.Joints(end+1) = struct('Name', char(j{1}.getAttribute('name')), ...
+                'CommandInterface', char(cmd{1}.getAttribute('name')));
+        end
+    end
+    for sn = localChildElements(rc{1}, 'sensor')
+        params = containers.Map('KeyType', 'char', 'ValueType', 'char');
+        for prm = localChildElements(sn{1}, 'param')
+            params(char(prm{1}.getAttribute('name'))) = strtrim(char(prm{1}.getTextContent()));
+        end
+        ifaces = cellfun(@(e) char(e.getAttribute('name')), ...
+            localChildElements(sn{1}, 'state_interface'), 'UniformOutput', false);
+        if params.isKey('mujoco_type')
+            type = params('mujoco_type');
+        elseif any(startsWith(ifaces, 'force.'))
+            type = 'fts';
+        elseif any(startsWith(ifaces, {'orientation.', 'angular_velocity.', 'linear_acceleration.'}))
+            type = 'imu';
+        else
+            continue
+        end
+        name = char(sn{1}.getAttribute('name'));
+        if params.isKey('mujoco_sensor_name')
+            name = params('mujoco_sensor_name');
+        end
+        switch type
+            case 'fts'
+                keys = {'force_mjcf_suffix', 'torque_mjcf_suffix'};
+                suffixes = {'_force', '_torque'};
+            case 'imu'
+                keys = {'orientation_mjcf_suffix', 'angular_velocity_mjcf_suffix', ...
+                    'linear_acceleration_mjcf_suffix'};
+                suffixes = {'_quat', '_gyro', '_accel'};
+            otherwise
+                continue
+        end
+        for k = 1:numel(keys)
+            if params.isKey(keys{k})
+                suffixes{k} = params(keys{k});
+            end
+        end
+        inputs.Sensors(end+1) = struct('Type', type, 'Name', name, 'Suffixes', {suffixes});
+    end
+end
+
+mi = localChildElements(robot, 'mujoco_inputs');
+if isempty(mi)
+    return
+end
+if numel(mi) > 1
+    warning('mujoco:xacro:multipleMujocoInputs', 'Only the first <mujoco_inputs> block is used.');
+end
+miText = regexp(fileread(urdfFile), '<mujoco_inputs(?:\s[^>]*)?>(.*?)</mujoco_inputs>', 'tokens', 'once');
+if ~isempty(miText)
+    raw = regexp(miText{1}, '<raw_inputs\s*>(.*?)</raw_inputs>', 'tokens', 'once');
+    if ~isempty(raw), inputs.RawInputs = raw{1}; end
+    scene = regexp(miText{1}, '<scene\s*>(.*?)</scene>', 'tokens', 'once');
+    if ~isempty(scene), inputs.SceneInputs = scene{1}; end
+end
+
+unsupported = {};
+for pin = localChildElements(mi{1}, 'processed_inputs')
+    for el = localChildElements(pin{1}, '')
+        tag = char(el{1}.getTagName());
+        if ~strcmp(tag, 'modify_element')
+            unsupported{end+1} = tag; %#ok<AGROW>
+            continue
+        end
+        attrs = {};
+        map = el{1}.getAttributes();
+        for a = 0:map.getLength() - 1
+            nm = char(map.item(a).getName());
+            if ~any(strcmp(nm, {'type', 'name'}))
+                attrs(end+1, :) = {nm, char(map.item(a).getValue())}; %#ok<AGROW>
+            end
+        end
+        inputs.ModifyElements(end+1) = struct('Type', char(el{1}.getAttribute('type')), ...
+            'Name', char(el{1}.getAttribute('name')), 'Attributes', {attrs});
+    end
+end
+if ~isempty(unsupported)
+    warning('mujoco:xacro:unsupportedProcessedInputs', ...
+        'Ignoring unsupported <processed_inputs> entries: %s', strjoin(unique(unsupported), ', '));
+end
+end
+
+function out = localChildElements(node, tagName)
+%localChildElements Direct element children of NODE, optionally filtered by tag.
+out = {};
+kids = node.getChildNodes();
+for k = 0:kids.getLength() - 1
+    c = kids.item(k);
+    if c.getNodeType() == c.ELEMENT_NODE && (isempty(tagName) || strcmp(char(c.getTagName()), tagName))
+        out{end+1} = c; %#ok<AGROW>
+    end
+end
+end
+
+function textOut = localApplyMujocoInputs(textIn, inputs)
+%localApplyMujocoInputs Apply modify_element entries, then append the scene and
+%   raw_inputs fragments to the model (same order as mujoco_ros2_control).
+textOut = textIn;
+for i = 1:numel(inputs.ModifyElements)
+    m = inputs.ModifyElements(i);
+    pat = ['<' m.Type '\s(?:[^>]*\s)?name="' regexptranslate('escape', m.Name) '"[^>]*>'];
+    [s, e] = regexp(textOut, pat, 'once');
+    if isempty(s)
+        warning('mujoco:xacro:modifyElementNotFound', ...
+            'modify_element: no <%s name="%s"> in the MJCF', m.Type, m.Name);
+        continue
+    end
+    elem = textOut(s:e);
+    for a = 1:size(m.Attributes, 1)
+        elem = localSetXmlAttribute(elem, m.Attributes{a, 1}, m.Attributes{a, 2});
+    end
+    textOut = [textOut(1:s-1) elem textOut(e+1:end)];
+end
+
+fragment = [inputs.SceneInputs inputs.RawInputs];
+if isempty(strtrim(fragment))
+    return
+end
+closeIdx = strfind(textOut, '</mujoco>');
+if isempty(closeIdx)
+    return
+end
+closeIdx = closeIdx(end);
+textOut = [textOut(1:closeIdx-1) newline '  <!-- mujoco_inputs -->' fragment newline textOut(closeIdx:end)];
+end
+
+function elem = localSetXmlAttribute(elem, name, value)
+[s, e] = regexp(elem, ['\s' regexptranslate('escape', name) '="[^"]*"'], 'once');
+attr = sprintf(' %s="%s"', name, value);
+if ~isempty(s)
+    elem = [elem(1:s-1) attr elem(e+1:end)];
+else
+    closeAt = regexp(elem, '\s*/?>$', 'once');
+    elem = [elem(1:closeAt-1) attr elem(closeAt:end)];
+end
 end
 
 function localCleanupIntermediateArtifacts(artifactDir)

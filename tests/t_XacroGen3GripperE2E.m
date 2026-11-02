@@ -119,6 +119,16 @@ classdef t_XacroGen3GripperE2E < matlab.unittest.TestCase
             end
         end
 
+        function sensorNamesFollowRos2ControlDefaults(testCase)
+            % mujoco_ros2_control default naming when no <ros2_control> block.
+            for i = 1:numel(testCase.Spec.sensorNames)
+                name = testCase.Spec.sensorNames{i};
+                testCase.verifyNotEmpty(regexp(testCase.MjcfText, ...
+                    ['\sname="' regexptranslate('escape', name) '"'], 'once'), ...
+                    sprintf('Sensor "%s" missing from MJCF', name));
+            end
+        end
+
         function armJointSensorsPerJoint(testCase)
             jp = numel(regexp(testCase.MjcfText, '<jointpos\s', 'start'));
             jv = numel(regexp(testCase.MjcfText, '<jointvel\s', 'start'));

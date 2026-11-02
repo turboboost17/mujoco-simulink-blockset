@@ -20,6 +20,13 @@
     "gyro",
     "accelerometer"
   ],
+  "sensorNames": [
+    "force_torque_force",
+    "force_torque_torque",
+    "imu_quat",
+    "imu_gyro",
+    "imu_accel"
+  ],
   "armJointCount": 7,
   "minGeneralActuators": 9,
   "minGripperBodies": 30,

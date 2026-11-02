@@ -1,0 +1,108 @@
+<?xml version="1.0"?>
+<!-- Minimal robot exercising the optional <ros2_control> and <mujoco_inputs>
+     blocks used by mujoco_ros2_control. -->
+<robot name="ros2_control_inputs" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:macro name="box_link" params="name">
+    <link name="${name}">
+      <inertial>
+        <origin xyz="0 0 0.05"/>
+        <mass value="0.5"/>
+        <inertia ixx="0.001" ixy="0" ixz="0" iyy="0.001" iyz="0" izz="0.001"/>
+      </inertial>
+      <visual>
+        <origin xyz="0 0 0.05"/>
+        <geometry><box size="0.04 0.04 0.1"/></geometry>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0.05"/>
+        <geometry><box size="0.04 0.04 0.1"/></geometry>
+      </collision>
+    </link>
+  </xacro:macro>
+
+  <xacro:macro name="hinge" params="name parent child">
+    <joint name="${name}" type="revolute">
+      <parent link="${parent}"/>
+      <child link="${child}"/>
+      <origin xyz="0 0 0.1"/>
+      <axis xyz="0 1 0"/>
+      <limit lower="-2" upper="2" effort="10" velocity="2"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:box_link name="base_link"/>
+  <xacro:box_link name="link1"/>
+  <xacro:box_link name="link2"/>
+  <xacro:box_link name="link3"/>
+  <xacro:box_link name="link4"/>
+  <xacro:hinge name="joint1" parent="base_link" child="link1"/>
+  <xacro:hinge name="joint2" parent="link1" child="link2"/>
+  <xacro:hinge name="joint3" parent="link2" child="link3"/>
+  <!-- Passive joint: not listed in <ros2_control>, so no actuator. -->
+  <xacro:hinge name="passive_joint" parent="link3" child="link4"/>
+
+  <link name="imu_frame"/>
+  <joint name="imu_joint" type="fixed">
+    <parent link="link4"/>
+    <child link="imu_frame"/>
+    <origin xyz="0 0 0.1"/>
+  </joint>
+  <link name="force_torque_frame"/>
+  <joint name="force_torque_joint" type="fixed">
+    <parent link="link4"/>
+    <child link="force_torque_frame"/>
+    <origin xyz="0 0 0.1"/>
+  </joint>
+
+  <ros2_control name="MujocoSystem" type="system">
+    <hardware>
+      <plugin>mujoco_ros2_control/MujocoSystemInterface</plugin>
+    </hardware>
+    <joint name="joint1">
+      <command_interface name="position"/>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+    </joint>
+    <joint name="joint2">
+      <command_interface name="velocity"/>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+    </joint>
+    <joint name="joint3">
+      <command_interface name="effort"/>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+    </joint>
+    <sensor name="tool_imu">
+      <param name="mujoco_type">imu</param>
+      <state_interface name="orientation.x"/>
+      <state_interface name="angular_velocity.x"/>
+      <state_interface name="linear_acceleration.x"/>
+    </sensor>
+    <sensor name="wrist_ft_sensor">
+      <param name="mujoco_type">fts</param>
+      <param name="mujoco_sensor_name">wrist_ft</param>
+      <param name="force_mjcf_suffix">_f</param>
+      <state_interface name="force.x"/>
+      <state_interface name="torque.x"/>
+    </sensor>
+  </ros2_control>
+
+  <mujoco_inputs>
+    <raw_inputs>
+      <option timestep="0.004"/>
+      <sensor>
+        <jointpos name="joint1_raw_pos" joint="joint1"/>
+      </sensor>
+    </raw_inputs>
+    <scene>
+      <worldbody>
+        <geom name="scene_floor" type="plane" size="1 1 0.1"/>
+      </worldbody>
+    </scene>
+    <processed_inputs>
+      <modify_element type="joint" name="joint1" damping="2.5"/>
+      <decompose_mesh mesh_name="unused" threshold="0.05"/>
+    </processed_inputs>
+  </mujoco_inputs>
+</robot>
