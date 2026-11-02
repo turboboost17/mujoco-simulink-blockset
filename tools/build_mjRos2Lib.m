@@ -114,6 +114,7 @@ ms.Display = sprintf(['disp(''Sim Control'');\n' ...
 set_param(lib, 'EnableLBRepository', 'on');
 % ROS 2 message buses live in ros2lib.sldd; models see them through this library
 set_param(lib, 'DataDictionary', get_param('ros2lib', 'DataDictionary'));
+set_param(lib, 'Creator', 'MuJoCo Simulink Blockset', 'ModifiedByFormat', 'MuJoCo Simulink Blockset');
 save_system(lib, libFile);
 close_system(lib);
 fprintf('Saved %s\n', libFile);
