@@ -97,6 +97,47 @@ RGB and Depth buffers from cameras are output as vectors. These can be decoded t
 
 *Resolution changes — global `<global offwidth/offheight>`, MJCF per-camera `<camera resolution="W H">`, or the per-camera mask-driven `camWidth`/`camHeight` — now propagate to the RGB and Depth Parser blocks automatically via `mj_parser_maskinit.m`. Restarting MATLAB or manually clearing the workspace bus definitions is no longer required.*
 
+### Simulation Control and State I/O
+
+The MuJoCo Plant mask has a **Simulation Control** tab with optional ports. Each one is off by default, so existing models keep their port layout.
+
+| Option | Port | Description |
+|--------|------|-------------|
+| Time output | `time` (out) | MuJoCo `d->time`. Drives a ROS 2 `/clock` publisher. |
+| State output: Keyframe bus | `state` (out) | Bus with the MuJoCo `<key>` layout: `time`, `qpos`, `qvel`, `act`, `ctrl`, `mpos`, `mquat`. Zero-length fields are omitted. |
+| State output: Full state vector | `fullState` (out) | `mjSTATE_INTEGRATION` vector for bit-exact continuation (includes warmstart and actuator history). |
+| Initial state input | `initState` (in) | Keyframe vector or full state vector. Applied at start and on every reset. |
+| Pause input | `pause` (in) | Nonzero holds the physics, so time stops. |
+| Reset input | `reset` (in) | A rising edge resets to `initState` if enabled, otherwise to the selected keyframe or the model defaults. |
+
+To continue a simulation where a previous one ended, log `state` or `fullState` and feed the last sample to `initState`. `mj_state2key(state, xmlFile)` also converts a keyframe-layout state into a `<key .../>` element that you can paste into the MJCF. These ports are the groundwork for model predictive control (iLQG, gradient descent) that rolls the model out from a given state.
+
+*Disabling an optional port removes it from the block, which deletes any lines connected to it in the parent model.*
+
+### Optional ROS 2 Helpers (`mjRos2Lib`)
+
+When ROS Toolbox is installed, the Library Browser also lists **MuJoCo Simulator ROS 2**. These blocks are separate from the plant, so ROS messaging stays optional:
+
+- **MuJoCo ROS 2 Clock**: publishes the plant `time` output as `rosgraph_msgs/Clock` (default topic `/clock`). Set `use_sim_time` on other nodes to follow simulation time.
+- **MuJoCo ROS 2 Sim Control**: subscribes `std_msgs/Bool` on `/mujoco/set_pause` (holds the last value, so connect it to `pause`) and `std_msgs/Empty` on `/mujoco/reset_world` (one-step pulse per message, so connect it to `reset`).
+
+`mujoco_ros2_control` provides pause and reset as services (`~/set_pause`, `~/reset_world`). These helpers use topics with standard message types instead, so they need no custom message packages:
+
+```bash
+ros2 topic pub --once /mujoco/set_pause std_msgs/msg/Bool "{data: true}"
+ros2 topic pub --once /mujoco/reset_world std_msgs/msg/Empty "{}"
+```
+
+### Xacro/URDF to MJCF Naming
+
+`generate_mujoco_from_xacro_workspace` follows the [`mujoco_ros2_control`](https://github.com/ros-controls/mujoco_ros2_control) conventions, so a controller can be tested against the Simulink plant and the ROS 2 simulator with the same names:
+
+- Each actuator is named after its joint. With a `<ros2_control>` block, only its joints are actuated, and the first `command_interface` selects the actuator: `position` → `<position>`, `velocity` → `<velocity>`, `effort` → `<motor>`.
+- Force-torque sensors are named `<name>_force`/`_torque` and IMU sensors `<name>_quat`/`_gyro`/`_accel`. The default names are `force_torque` and `imu`. The `<ros2_control>` sensor parameters `mujoco_type`, `mujoco_sensor_name` and `*_mjcf_suffix` override them.
+- With an optional `<mujoco_inputs>` block, the `<raw_inputs>` and `<scene>` children are appended to the MJCF, and `<processed_inputs>/<modify_element>` sets attributes on a named element. Other processed inputs are ignored with a warning. A raw `<actuator>` block replaces the generated actuators.
+
+*Breaking change:* earlier releases named actuators `<joint>_ctrl` and the accelerometer `imu_acc`. They are now `<joint>` and `imu_accel`. Cached artifacts are regenerated automatically.
+
 ## Z-Buffer Depth Resolution Control
 
 To control Z-depth resolution for depth camera output, use `zfar`, `znear`, and `extent` parameters in your MJCF model.

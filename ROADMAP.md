@@ -30,6 +30,16 @@ Git release tags use `M.m.p.r`: `M.m.p` is the bundled MuJoCo version and
   320x240 `rgb8` camera images pass on 3.17.0 under `xvfb-run`. Keep the
   camera assertion enabled rather than accepting publisher presence as proof
   of valid rendered images.
+- **Simulation control and state I/O (2026-11-02)**: optional plant ports
+  `time`, `state` (keyframe bus), `fullState` (`mjSTATE_INTEGRATION`),
+  `initState`, `pause` and `reset`; `mj_state2key` converts a logged state to
+  a `<key>`. Optional `mjRos2Lib` helpers publish `/clock` and subscribe
+  `std_msgs` pause/reset topics.
+- **`mujoco_ros2_control` naming (2026-11-02)**: Xacro-generated actuators
+  are named after their joints and typed from `<ros2_control>` command
+  interfaces; sensors use `_force/_torque` and `_quat/_gyro/_accel`;
+  `<mujoco_inputs>` raw/scene/`modify_element` are merged. Breaking rename:
+  `<joint>_ctrl` -> `<joint>`, `imu_acc` -> `imu_accel`.
 
 ## Verified (green)
 
@@ -40,8 +50,11 @@ Git release tags use `M.m.p.r`: `M.m.p` is the bundled MuJoCo version and
 | Segmentation IDs         | PASS   | `t_SegmentationIDs` |
 | Segmentation video write | PASS   | `t_SegmentationVideo` (needs ≥64×64 frames for MPEG-4) |
 | Xacro import helpers     | PASS   | `t_XacroImport` |
+| Xacro `ros2_control` naming / `mujoco_inputs` | PASS | `t_XacroRos2ControlInputs`, `t_XacroGen3GripperE2E` |
+| Sim control / state I/O  | PASS   | `t_SimControlState` (bit-exact continuation, pause, reset, time) |
+| ROS 2 helpers (`/clock`, pause/reset) | PASS | `t_ROS2Helpers` (MATLAB loopback) |
 | ROS2 WSL codegen + build | PASS   | `rtwbuild` → `.tgz` → colcon build on WSL Ubuntu + ROS 2 Humble |
-| ROS2 Pi runtime deploy   | PASS*  | Build/deploy/discovery/IMU and strict nonconstant camera frames |
+| ROS2 Pi runtime deploy   | PASS*  | Build/deploy/discovery/IMU, strict nonconstant camera frames, and `/clock` advance/pause/resume/reset via `mjRos2Lib` helpers |
 | Per-camera resolution (mex) | PASS | `mj_initbus(xml, widths, heights)` with scalar or vector args |
 
 `PASS*` rows require external hardware or ROS 2 host setup. They skip with
@@ -118,6 +131,22 @@ environment is present.
   accelerator-batched physics workflows, while MJX-Warp looks more attractive
   for high-throughput rendering/contact-heavy simulation. Treat them as
   complementary backends, not a replacement for the Simulink S-function path.
+
+### Future: model predictive control
+
+- **Rollouts from a given state**: the `initState`/`fullState` ports allow
+  restarting from any state. iLQG or gradient-based MPC needs many short
+  rollouts per control step, so add a MEX (or MATLAB System object) that
+  copies `mjData`, rolls out a control sequence and returns costs and
+  finite-difference derivatives (`mjd_transitionFD`) without stepping the
+  plant. Reference: MuJoCo MPC and arXiv:2512.21109.
+- **`mujoco_ros2_control` parity**: `~/step_simulation` (single step while
+  paused) and `~/set_free_joint_state` have no Simulink counterpart yet.
+  `reset_world` keyframe selection by name and `state_overrides` are not
+  mapped; the reset topic resets to `initState` or the mask keyframe.
+- **ROS 2 helper internals**: `mj_ros2helper_maskinit` refreshes nested ROS 2
+  Subscribe/Publish blocks through internal MathWorks APIs
+  (`ros.slros2.internal.*`). Recheck after each MATLAB release.
 
 ### Future: domain randomization
 

@@ -44,6 +44,10 @@ classdef t_ROS2_PiRuntime < matlab.unittest.TestCase
             set_param(modelName, 'SimulationMode', 'normal');
             set_param(modelName, 'ExtMode', 'off');
             t_ROS2_PiRuntime.configureRuntimeRendering(modelName);
+            % Exercise the plant time/pause/reset ports and the mjRos2Lib
+            % helpers in generated code (in-memory only; model not saved).
+            simCtlNs = sprintf('/mj_pi_simctl_%d', randi(1e6));
+            t_ROS2_PiRuntime.addSimControlHelpers(modelName, simCtlNs);
 
             rgbParsers = find_system(modelName, 'LookUnderMasks', 'all', ...
                 'FollowLinks', 'on', 'ReferenceBlock', 'mjLib/MuJoCo RGB Parser');
@@ -111,6 +115,10 @@ classdef t_ROS2_PiRuntime < matlab.unittest.TestCase
                 'sensor_msgs/Image', 'Depth', 10);
             imuSubscriber = ros2subscriber(node, '/arm_imu', ...
                 'sensor_msgs/Imu', 'Depth', 10);
+            clockSubscriber = ros2subscriber(node, [simCtlNs '/clock'], ...
+                'rosgraph_msgs/Clock', 'History', 'keeplast', 'Depth', 1);
+            pausePublisher = ros2publisher(node, [simCtlNs '/set_pause'], 'std_msgs/Bool');
+            resetPublisher = ros2publisher(node, [simCtlNs '/reset_world'], 'std_msgs/Empty');
 
             % IMU validation first: camera transport can lag on Pi 4, so keep
             % IMU checks independent to prove ROS message flow is alive.
@@ -144,10 +152,92 @@ classdef t_ROS2_PiRuntime < matlab.unittest.TestCase
                 t_ROS2_PiRuntime.verifyImageMessage(testCase, ...
                     imageMessages{messageIndex}, messageIndex);
             end
+
+            t_ROS2_PiRuntime.verifyClockPauseReset(testCase, clockSubscriber, ...
+                pausePublisher, resetPublisher);
         end
     end
 
     methods (Static, Access = private)
+        function addSimControlHelpers(modelName, ns)
+            % Enable time/pause/reset on the plant and wire the mjRos2Lib
+            % Clock and Sim Control helpers to namespaced topics.
+            plants = find_system(modelName, 'LookUnderMasks', 'all', ...
+                'FollowLinks', 'on', 'ReferenceBlock', 'mjLib/MuJoCo Plant');
+            plant = plants{1};
+            set_param(plant, 'timeOutOption', 'on', 'pauseInOption', 'on', ...
+                'resetInOption', 'on');
+            parent = get_param(plant, 'Parent');
+            load_system('mjRos2Lib');
+            pos = get_param(plant, 'Position');
+            simCtl = [parent '/mj_pi_simctl'];
+            add_block('mjRos2Lib/MuJoCo ROS 2 Sim Control', simCtl, ...
+                'Position', pos([1 2 1 2]) + [-260 260 -120 320], ...
+                'pauseTopic', [ns '/set_pause'], 'resetTopic', [ns '/reset_world'], ...
+                'sampleTime', get_param(plant, 'sampleTime'));
+            clockBlk = [parent '/mj_pi_clock'];
+            add_block('mjRos2Lib/MuJoCo ROS 2 Clock', clockBlk, ...
+                'Position', pos([3 4 3 4]) + [120 40 240 90], 'clockTopic', [ns '/clock']);
+            plantPorts = get_param(plant, 'PortHandles');
+            simCtlPorts = get_param(simCtl, 'PortHandles');
+            portOf = @(name) str2double(get_param([plant '/' name], 'Port'));
+            add_line(parent, simCtlPorts.Outport(1), plantPorts.Inport(portOf('pause')), ...
+                'autorouting', 'on');
+            add_line(parent, simCtlPorts.Outport(2), plantPorts.Inport(portOf('reset')), ...
+                'autorouting', 'on');
+            add_line(parent, plantPorts.Outport(portOf('time')), ...
+                get_param(clockBlk, 'PortHandles').Inport(1), 'autorouting', 'on');
+        end
+
+        function verifyClockPauseReset(testCase, clockSub, pausePub, resetPub)
+            readClock = @() double(clockSub.LatestMessage.clock.sec) + ...
+                1e-9 * double(clockSub.LatestMessage.clock.nanosec);
+            waitFor = @(cond, timeout) t_ROS2_PiRuntime.waitForCondition(cond, timeout);
+
+            testCase.verifyTrue(waitFor(@() ~isempty(clockSub.LatestMessage), 30), ...
+                'No clock messages from the deployed node.');
+            if isempty(clockSub.LatestMessage)
+                return
+            end
+            first = readClock();
+            testCase.verifyTrue(waitFor(@() readClock() > first + 0.05, 30), ...
+                'Deployed clock does not advance.');
+
+            msg = ros2message(pausePub);
+            msg.data = true;
+            send(pausePub, msg);
+            pause(2);
+            held = readClock();
+            send(pausePub, msg);
+            pause(2);
+            testCase.verifyEqual(readClock(), held, ...
+                'Deployed clock must hold while paused.');
+
+            msg.data = false;
+            send(pausePub, msg);
+            testCase.verifyTrue(waitFor(@() readClock() > held + 0.05, 30), ...
+                'Deployed clock does not resume after unpause.');
+            beforeReset = readClock();
+            send(resetPub, ros2message(resetPub));
+            testCase.verifyTrue(waitFor(@() readClock() < beforeReset, 30), ...
+                'Deployed clock does not restart after reset.');
+        end
+
+        function ok = waitForCondition(cond, timeoutSeconds)
+            ok = false;
+            startTime = tic;
+            while toc(startTime) < timeoutSeconds
+                try
+                    if cond()
+                        ok = true;
+                        return
+                    end
+                catch
+                end
+                pause(0.1);
+            end
+        end
+
         function device = piDevice(testCase)
             % Device connection: use the active MATLAB ROS Toolbox device
             % preferences seeded by the selected Pi profile.
