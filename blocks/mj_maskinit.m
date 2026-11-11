@@ -58,12 +58,7 @@ blankBusPath = [mjBlk, '/sensorToBus/blankSensorBus'];
 sensorToBusPath = [mjBlk, '/sensorToBus'];
 sensorOut1Path = [mjBlk, '/sensor'];
 portIndex = 1;
-try
-    sensorFieldnames = fieldnames(Simulink.Bus.createMATLABStruct(sensorBus));
-    %fails when it is an empty bus TODO. remove try catch
-catch
-    sensorFieldnames = [];
-end
+sensorFieldnames = mj_buselements(sensorBus);
 
 if isempty(sensorFieldnames)
     mo.getDialogControl('sensorBusText').Prompt = ['Sensor Bus Type: ', 'NA'];
@@ -85,12 +80,7 @@ end
 controlInportPath = [mjBlk, '/', 'u'];
 uToVectorPath = [mjBlk, '/', 'uToVector'];
 uPortExpander = [mjBlk, '/uPortExpander'];
-try
-    controlFieldnames = fieldnames(Simulink.Bus.createMATLABStruct(controlBus));
-    %fails when controlBus is an empty bus TODO. remove try catch
-catch
-    controlFieldnames = [];
-end
+controlFieldnames = mj_buselements(controlBus);
 
 % Remove inport for passive simulation case
 if isempty(controlFieldnames)
@@ -121,13 +111,11 @@ end
 blankBusPath = [mjBlk, '/rgbToBus/blankBus'];
 rgbToBusPath = [mjBlk, '/rgbToBus'];
 rgbOut1Path = [mjBlk, '/rgb'];
-try
-    rgbFieldnames = fieldnames(Simulink.Bus.createMATLABStruct(rgbBus));
-    %fails when it is an empty bus TODO. remove try catch
-    mo.getDialogControl('rgbBusText').Prompt = ['RGB Bus Type: ', rgbBus];
-catch
-    rgbFieldnames = [];
+rgbFieldnames = mj_buselements(rgbBus);
+if isempty(rgbFieldnames)
     mo.getDialogControl('rgbBusText').Prompt = ['RGB Bus Type: ', 'NA'];
+else
+    mo.getDialogControl('rgbBusText').Prompt = ['RGB Bus Type: ', rgbBus];
 end
 rgbOutputOption = strcmp(get_param(mjBlk, 'rgbOutOption'), 'on');
 if isempty(rgbFieldnames) || ~rgbOutputOption
@@ -143,13 +131,11 @@ end
 mo.getDialogControl('rgbBusText').Prompt = ['RGB Bus Type: ', rgbBus];
 depthOut1Path = [mjBlk, '/depth'];
 depthConverterPath = [mjBlk, '/OpenGL Depth conversion'];
-try
-    depthFieldnames = fieldnames(Simulink.Bus.createMATLABStruct(depthBus));
-    %fails when it is an empty bus TODO. remove try catch
-    mo.getDialogControl('depthBusText').Prompt = ['Depth Bus Type: ', depthBus];
-catch
-    depthFieldnames = [];
+depthFieldnames = mj_buselements(depthBus);
+if isempty(depthFieldnames)
     mo.getDialogControl('depthBusText').Prompt = ['Depth Bus Type: ', 'NA'];
+else
+    mo.getDialogControl('depthBusText').Prompt = ['Depth Bus Type: ', depthBus];
 end
 depthOutputOption = strcmp(get_param(mjBlk, 'depthOutOption'), 'on');
 
@@ -164,7 +150,7 @@ else
     portIndex = portIndex+1;
 end
 
-[znear, zfar] = mj_depth_near_far(xmlFile);
+[znear, zfar] = mj_xmlcache(@mj_depth_near_far, xmlFile);
 set_param(mjBlk, 'znear', num2str(znear));
 set_param(mjBlk, 'zfar', num2str(zfar));
 
@@ -174,13 +160,11 @@ assignin('base','zfar', zfar);
 
 %% Segmentation
 segmentationOut1Path = [mjBlk, '/segment'];
-try
-    segmentationFieldnames = fieldnames(Simulink.Bus.createMATLABStruct(segmentationBus));
-    %fails when it is an empty bus TODO. remove try catch
-    mo.getDialogControl('segmentationBusText').Prompt = ['Segmentation Bus Type: ', segmentationBus];
-catch
-    segmentationFieldnames = [];
+segmentationFieldnames = mj_buselements(segmentationBus);
+if isempty(segmentationFieldnames)
     mo.getDialogControl('segmentationBusText').Prompt = ['Segmentation Bus Type: ', 'NA'];
+else
+    mo.getDialogControl('segmentationBusText').Prompt = ['Segmentation Bus Type: ', segmentationBus];
 end
 segmentationOutputOption = strcmp(get_param(mjBlk, 'segmentationOutOption'), 'on');
 
@@ -196,7 +180,7 @@ end
 
 
 %% Sample Time
-sampleTime = mj_sampletime(xmlFile);
+sampleTime = mj_xmlcache(@mj_sampletime, xmlFile);
 assignin('base','sampleTime', sampleTime);
 set_param(mjBlk, 'sampleTime', num2str(sampleTime));
 

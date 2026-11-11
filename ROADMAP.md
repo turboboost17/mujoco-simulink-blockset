@@ -40,12 +40,33 @@ Git release tags use `M.m.p.r`: `M.m.p` is the bundled MuJoCo version and
   interfaces; sensors use `_force/_torque` and `_quat/_gyro/_accel`;
   `<mujoco_inputs>` raw/scene/`modify_element` are merged. Breaking rename:
   `<joint>_ctrl` -> `<joint>`, `imu_acc` -> `imu_accel`.
+- **Regression-ready examples (2026-11-11)**: the six models in `examples/`
+  run with finite stop times (except the two Monitor & Tune models), pacing
+  off (except the paced Gen3 demo) and Video Viewers commented out (except in
+  the ROS 2 example). `t_Examples` checks behavior and compares
+  sensor, trajectory and image statistics with
+  `tests/baselines/examples_<MuJoCo version>.json`; drift against the
+  previous version's file is logged for upgrade A/B review. New
+  `mj_gen3_robotiq` example: Kinova Gen3 + Robotiq 2F-85 pick-and-lift with
+  self-contained assets in `examples/gen3_robotiq_2f85`. README media is
+  rendered by `tools/render_readme_media.m` into `images/`.
+- **Mask-init cache (2026-11-11)**: `mj_xmlcache` memoizes the MJCF compile
+  results and bus definitions by XML/include content and asset size/mtime;
+  `mj_buselements` reads bus elements without a temporary model compile.
+  The Gen3 model's first update dropped from 58 s to 5.7 s with identical
+  outputs.
+- **Initial outputs (2026-11-11)**: `mdlStart` always calls `reset`, which
+  runs `mj_forward`, so sensor outputs at t = 0 describe the initial state.
+  Before, they were zero unless a keyframe was selected (for example the
+  `mj_gettingStarted` IMU quaternion at t = 0).
 
 ## Verified (green)
 
 | Area                     | Status | Notes |
 |--------------------------|--------|-------|
-| Core (command/sensor/version/plugin) | 8/8 | `tests/runAllTests Tags='Core'` |
+| Core (command/sensor/version/plugin) | 8/8 | `tests/runAllTests Tags='Core'` (the tag also runs `t_XmlCache`) |
+| Mask-init cache          | 10/10  | `t_XmlCache` (content-validated MJCF and bus cache) |
+| Example models           | 13/13  | `t_Examples`: six examples against `tests/baselines/examples_3.17.0.json`, plus regression-readiness checks |
 | Rendering combos (8)     | 8/8    | Off / RGB / Depth / Seg / RGB+Depth / Depth+Seg / Seg+RGB / AllThree |
 | Segmentation IDs         | PASS   | `t_SegmentationIDs` |
 | Segmentation video write | PASS   | `t_SegmentationVideo` (needs ≥64×64 frames for MPEG-4) |
@@ -79,7 +100,9 @@ environment is present.
 1. **MuJoCo 3.12 comparison harness**: add quantitative A/B baselines for
   contact-sensitive brick stacks, `implicitfast` free-body motion, and finite
   textured primitives. The existing smoke tests prove functionality but do not
-  freeze exact trajectory or pixel baselines.
+  freeze exact trajectory or pixel baselines. The shipped examples now have
+  such baselines (`t_Examples`, `tests/baselines/`); brick stacks and the
+  other cases above still need them.
 2. **Device profile packaging**: keep generated `*.mat` device profiles out
   of git because they can contain lab host/user settings. If public examples
   are needed, add sanitized templates or an export script rather than tracking
@@ -90,6 +113,13 @@ environment is present.
   ROS 2 host via `setenv('MJ_ROS2_LINUX_HOST', '...')` in a preflight script.
 5. **`.gitignore` audit**: verify all generated artifacts (`slprj/`,
    `*_ert_rtw/`, `*_grt_rtw/`, `*.slxc`) are properly scoped per-folder.
+6. **Xacro converter defaults**: `generate_mujoco_from_xacro_workspace`
+   applies joint damping 100, armature 0.1 and position gains kp/kv 300/40 to
+   every robot. On the Gen3, damping 100 with the 9 N·m wrist effort limits
+   capped the wrist joints at 0.09 rad/s; the example overrides them through
+   `<mujoco_inputs>`. Consider deriving damping from the URDF effort and
+   velocity limits and gains from the link inertia, or warn when the defaults
+   would limit joint speed.
 
 ### Environment / supply chain
 
@@ -162,6 +192,97 @@ environment is present.
   batched `mjx.Model`/`mjx.Data` arrays where possible. Avoid randomizing MJX
   structural numpy fields inside a tight loop because those force recompilation.
   This fits naturally with the future batch-rendering sidecar above.
+
+## MuJoCo 4.0 Compatibility Review (2026-11-09)
+
+Latest stable: [4.0.0](https://github.com/google-deepmind/mujoco/releases/tag/4.0.0),
+released 2026-11-06. The installed SDK and installer remain at 3.17.0.
+This is a source/documentation review, not certification of a 4.0 runtime;
+no runtime upgrade is included in the keyframe initialization fix.
+Sources: [4.0 changelog](https://mujoco.readthedocs.io/en/4.0.0/changelog.html),
+[state definitions](https://github.com/google-deepmind/mujoco/blob/4.0.0/include/mujoco/mjtype.h),
+and [batch API](https://github.com/google-deepmind/mujoco/blob/4.0.0/include/mujoco/mjbatch.h).
+
+### Initialization freeze (independent of the upgrade)
+
+`mdlOutputs` runs before `mdlUpdate`. Applying `initState` forces a camera
+frame immediately, but the worker previously started only in `mdlUpdate`.
+The simulation therefore waited on a semaphore whose producer had not been
+started. This also affects named keyframes with an initial time beyond the
+camera interval. Camera-disabled state tests could not expose the deadlock.
+
+Start the worker in `mdlOutputs` before any frame request and bound the
+camera wait to 30 seconds with an explicit simulation error. Initialize named
+keyframes through the existing reset helper so `mj_forward` computes camera
+and body poses before that first frame. Regression
+coverage includes keyframe/full-state input, two cameras with RGB/depth/ID
+outputs, initial pause, reset while paused, repeated simulation, and
+None/Local/Global visualization. The supplied extended example was later
+trimmed and promoted to `examples/mj_gettingStarted_extended.slx`.
+
+Validation on MATLAB R2025a with the 3.17.0 SDK: 30/30 tests in
+`t_SimControlState`, `t_RenderingModes`, `t_CommandInputs` and
+`t_SensorOutputs` passed, with no incomplete tests. The supplied extended
+example (keyframe-vector `initState`, RGB/depth/segmentation cameras)
+completed its full 10-second simulation in about 29 s wall time. Programmatic
+`pause`, `continue` and `stop` each took effect within 0.15 s, and simulation
+time stayed fixed while paused. Code Analyzer reported no
+findings in the modified test class. Native semaphore checks covered timeout,
+release-before-wait, token consumption and delayed notification.
+
+### Upgrade risks and required checks
+
+| Change in 4.0 | Repository impact / recommended action |
+| --- | --- |
+| Public structs gain fields, including plastic state and contact surface velocity | Rebuild all six MEX targets, the brick plugin, and generated Windows/Linux/aarch64 executables against matching SDKs. Never replace only the DLL/shared object. Add a header/runtime version check before loading models. Update `install.m` and `tools/mujocoBlocksetVersion.m` together only after validation. |
+| `mjSTATE_PLASTIC` is included in `mjSTATE_INTEGRATION` | The existing `mj_stateSize`/`mj_getState`/`mj_setState` wrappers automatically include it after rebuilding. Do not hard-code a new vector length. Keyframe-layout vectors and `mj_state2key` do not capture plastic/rod reference state; use full state for continuation. Store runtime version, model fingerprint and state signature alongside snapshots; equal vector length alone does not establish compatibility. |
+| Cable plugin and `<composite>` removed; 1D rods gain twist bodies/joints and reference state; flex stiffness/contact laws change | Migrate affected user models to `flexcomp`/elasticity, regenerate buses and keyframes, and address joints by name. Rod elasticity no longer supports `implicit`/`implicitfast`; use `discrete` or small-step Euler. `discrete` no longer accepts flex edge stiffness/damping: migrate to continuum elasticity or edge equality. No such elements were found in the shipped block/example/test sources reviewed. |
+| Flex compiler restrictions and removed `flexvert` constraints | Audit unpinned flexes under articulated ancestors, materials indexed per element, and custom flex consumers. These are model/plugin concerns, not a reason to alter the generic sensor bus layout. Add deformable fixtures before claiming coverage. |
+| Tendon `sidesite` wrapping semantics change | Review side-site placement and tendon-length trajectories for tendon-driven user robots. No `sidesite` usage was found in the shipped sources reviewed. |
+| RK4 free/ball-joint orientation correction; saturated actuator implicit derivatives removed; convex collision fixes | Rebaseline free-body and actuator saturation trajectories. The brick stack explicitly uses RK4 with free bodies, so rerun its quantitative penetration/angular-speed checks, not just load/simulation smokes. Light force-limited links may require armature or a smaller timestep. |
+| Static/mocap accelerometers now report gravitational proper acceleration | Add static, mocap and dynamic-at-rest sensor checks; update expected ROS IMU data deliberately rather than treating changed values as a bus failure. |
+| Duplicate includes through different paths and previously invalid models now rejected | Validate generated Xacro/attach MJCF, height fields, tendon definitions, and camera sensor resolution. Preserve MuJoCo's actual XML compiler diagnostic in the plant error rather than only reporting an initialization failure. |
+| Windows paths are interpreted as UTF-8 | Centralize MATLAB-to-UTF-8 conversion across S-function and helper MEX files; current `mxGetString`/`toAscii` and filesystem `.string()` paths are not a Unicode-safe contract. Test non-ASCII XML, asset and plugin paths. |
+| Python distribution split into `mujoco-core`/`mujoco-studio`; Python 3.10 support removed | Does not affect the native installer. Review optional Python probes/sidecars separately and follow upstream's clean-upgrade instructions; do not make Python a plant dependency. |
+| Filament rendering and headlight defaults change | Keep classic OpenGL as the supported baseline. Explicitly configure lighting for reproducible datasets. If adding Filament, validate depth conventions, `segid + 1`, resolution and pixel orientation rather than assuming byte-for-byte parity. |
+
+### Feature priorities
+
+1. **Native CPU batch rollouts first.** The `mjBatch` API already exists in
+   3.17 and supplies threaded `mjb_rollout`, per-world model expansion,
+   observations and per-world errors. Use a separate MEX for MPC, parameter
+   sweeps and domain randomization instead of constructing many Simulink
+   plants or a new hand-written worker pool. Use persistent data when sleep
+   is enabled; benchmark control/state copy costs and deterministic results.
+2. **Versioned state snapshots and diagnostics.** Add a snapshot helper with
+   model/version metadata, fuller state continuation tests (history,
+   plugins, sleep and plasticity), and warning/solver-timing output.
+   Explicit errors and populated camera buffers are required acceptance
+   criteria; successful node discovery or model startup is insufficient.
+3. **Opt-in speculative contacts.** Add fast convex-object/thin-obstacle
+   examples and compare tunneling, accuracy and wall time before enabling
+   the MJCF flag. This is not a blanket remedy for SDF brick contacts or an
+   arbitrarily large timestep: sweeps use pre-step velocity and ignore
+   acceleration.
+4. **Richer sensors and deformation examples.** Exercise contact/tactile and
+   multi-ray rangefinder sensors through the existing dimension-driven bus
+   machinery before introducing special ports. Add rod/cloth/plasticity
+   examples with full-state replay and scene-object segmentation checks.
+5. **Keep alternate rendering/batching optional.** Prototype Filament for
+   dataset quality and MJX/Warp for large GPU batches as separate backends.
+   Preserve the native plant and classic renderer, particularly on Pi/ROS 2;
+   verify feature support, segmentation, memory use and transfer latency.
+   Per-geom `castshadow` is a low-cost MJCF option worth documenting.
+6. **Native model editing later.** A small `mjSpec` MEX could eventually
+   replace the Windows-only `compile.exe` dependency in Xacro conversion.
+   Keep structural changes outside the real-time step and rebuild buses and
+   cached model artifacts when topology or runtime version changes.
+
+Release gates: fresh MATLAB session for runtime/plugin replacement; matching
+SDKs on all platforms; all local core/state/rendering tests; numeric brick
+and actuator/IMU baselines; generated ROS 2 build plus strict changing
+camera/clock checks on WSL/Pi. Do not advertise 4.0 support from this review
+alone.
 
 ## MuJoCo 3.17 Upgrade Notes
 

@@ -1,0 +1,56 @@
+<mujoco model="mj_gen3_robotiq">
+  <!-- Kinova Gen3 7-DoF + Robotiq 2F-85 pick-and-lift scene used by mj_gen3_robotiq.slx.
+       The robot (gen3_robotiq_2f85/gen3_robotiq_2f85.xml) is generated from the vendored
+       kortex_description xacro by gen3_robotiq_2f85/build_gen3_robotiq_example.m.
+       Cameras: 0 = realsense_d405 (wrist), 1 = realsense_d435i (fixed overview).
+       Sensors: the robot's joint, force-torque and IMU sensors, then gripper_pos and the cube pose. -->
+  <compiler angle="radian" meshdir="gen3_robotiq_2f85"/>
+  <option timestep="0.002" integrator="implicitfast" cone="elliptic" impratio="10"/>
+
+  <visual>
+    <!-- Pinned to the MuJoCo 3.x default so images stay stable across MuJoCo versions. -->
+    <headlight active="1" ambient="0.25 0.25 0.25" diffuse="0.5 0.5 0.5" specular="0 0 0"/>
+    <global offwidth="1280" offheight="720" azimuth="145" elevation="-25"/>
+    <quality shadowsize="4096"/>
+  </visual>
+
+  <include file="gen3_robotiq_2f85/gen3_robotiq_2f85.xml"/>
+
+  <default>
+    <!-- The generated robot sets main-class geoms to group 4 / density 1, so scene geoms use their own class. -->
+    <default class="scene">
+      <geom group="0" density="1000" contype="1" conaffinity="1"/>
+    </default>
+  </default>
+
+  <asset>
+    <texture name="skybox" type="skybox" builtin="gradient" rgb1="0.45 0.55 0.65" rgb2="0.05 0.05 0.08" width="512" height="3072"/>
+    <texture name="floor" type="2d" builtin="checker" rgb1="0.24 0.27 0.30" rgb2="0.18 0.20 0.23" width="512" height="512" mark="edge" markrgb="0.5 0.5 0.5"/>
+    <material name="floor" texture="floor" texrepeat="6 6" texuniform="true" reflectance="0.05"/>
+    <material name="table" rgba="0.62 0.50 0.36 1"/>
+    <material name="cube" rgba="0.85 0.18 0.12 1"/>
+  </asset>
+
+  <worldbody>
+    <light name="key" pos="0.6 -0.8 2.2" dir="-0.2 0.35 -1" diffuse="0.6 0.6 0.6" specular="0.1 0.1 0.1" castshadow="true"/>
+    <geom name="floor" class="scene" type="plane" size="3 3 0.05" pos="0 0 -0.75" material="floor"/>
+    <geom name="table" class="scene" type="box" size="0.6 0.45 0.375" pos="0.3 0 -0.375" material="table"/>
+    <body name="cube" pos="0.5 0 0.02">
+      <freejoint name="cube_joint"/>
+      <geom name="cube" class="scene" type="box" size="0.02 0.02 0.02" mass="0.05" friction="1.2 0.01 0.001" material="cube"/>
+    </body>
+  </worldbody>
+
+  <sensor>
+    <jointpos name="gripper_pos" joint="rq_left_driver_joint"/>
+    <framepos name="cube_pos" objtype="xbody" objname="cube"/>
+    <framequat name="cube_quat" objtype="xbody" objname="cube"/>
+  </sensor>
+
+  <keyframe>
+    <!-- qpos: joint_1..7 (Kinova Home), 6 gripper joints (open), cube free joint (pos, quat). ctrl: joint_1..7, gripper. -->
+    <key name="home"
+         qpos="0 0.26 3.14 -2.27 0 0.96 1.57  0 0 0 0 0 0  0.5 0 0.02 1 0 0 0"
+         ctrl="0 0.26 3.14 -2.27 0 0.96 1.57  0"/>
+  </keyframe>
+</mujoco>

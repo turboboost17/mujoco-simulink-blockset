@@ -39,15 +39,9 @@ function mj_parser_maskinit(blk, kind)
 
     set_param(blk, 'inputBusType', busName);
 
-    try
-        inputStruct = Simulink.Bus.createMATLABStruct(busName);
-    catch
-        % Variable exists but cannot be materialised (e.g. partial
-        % initialisation). Skip refresh; callback will retry next cycle.
-        return;
-    end
-
-    fields = fieldnames(inputStruct);
+    % Element names/dimensions straight from the bus object (a non-bus or
+    % empty bus yields no fields; the callback retries next cycle).
+    [fields, dims] = mj_buselements(busName);
     if isempty(fields)
         return;
     end
@@ -70,19 +64,18 @@ function mj_parser_maskinit(blk, kind)
         set_param(blk, 'selectedCamera', selectedCamera);
     end
 
-    selectedData = inputStruct.(selectedCamera);
-    selectedSize = size(selectedData);
+    selectedSize = dims{camIndex};
     imageRows = selectedSize(1);
     imageCols = selectedSize(2);
 
-    % Contiguous slice into the packed output vector -- computed from
-    % numel() so per-camera resolutions and channel counts propagate
+    % Contiguous slice into the packed output vector -- computed from the
+    % element sizes so per-camera resolutions and channel counts propagate
     % automatically.
     startingIndex = 1;
     for i = 1:(camIndex - 1)
-        startingIndex = startingIndex + numel(inputStruct.(fields{i}));
+        startingIndex = startingIndex + prod(dims{i});
     end
-    endingIndex = startingIndex + numel(selectedData) - 1;
+    endingIndex = startingIndex + prod(selectedSize) - 1;
 
     set_param(blk, 'imageRows',     num2str(imageRows));
     set_param(blk, 'imageCols',     num2str(imageCols));

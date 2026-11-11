@@ -8,13 +8,17 @@ function results = runAllTests(varargin)
 %
 % Tag taxonomy:
 %   Core        : command inputs / sensor outputs (no rendering)
+%   XmlCache    : mask-initialization caching (mj_xmlcache)
 %   Rendering   : any test using the MuJoCo offscreen render path
 %   RGB         : rgb-rendering-only tests
 %   Depth       : depth-rendering-only tests
 %   Seg         : segmentation-rendering-only tests
 %   Combo       : two-of-three or three-of-three rendering combinations
 %   RenderOff   : rendering disabled (performance path)
+%   Examples    : shipped example models against tests/baselines
+%   Gen3        : Kinova Gen3 + Robotiq 2F-85 pick example
 %   BrickSdf    : parametric brick SDF build/load/smoke coverage
+%   ROS2        : ROS example model update (ROS Toolbox, no ROS 2 host)
 %   ROS2WSL     : codegen targeting ROS2 on WSL
 %   ROS2Linux   : codegen/deploy targeting native Ubuntu 22.04 Humble
 %   ROS2Runtime : ROS2 runtime publish/subscribe checks

@@ -18,6 +18,10 @@ function [simOut, simMeta] = tRunSim(modelPath, opts)
 %   RenderingType     - 'Local' | 'Global' | 'None'   (default [] = leave)
 %   CustomWidth       - numeric (0 = MJCF default, [] = leave)
 %   CustomHeight      - numeric (0 = MJCF default, [] = leave)
+%   Pacing            - 'on' | 'off' simulation pacing (default '' = leave)
+%   CommentViewers    - comment out Video Viewer blocks (default false)
+%
+%   All changes are made in memory; the model is closed without saving.
 
     arguments
         modelPath (1,:) char
@@ -30,6 +34,8 @@ function [simOut, simMeta] = tRunSim(modelPath, opts)
         opts.RenderingType char      = ''
         opts.CustomWidth            = []
         opts.CustomHeight           = []
+        opts.Pacing        char      = ''
+        opts.CommentViewers (1,1) logical = false
     end
 
     [~, modelName] = fileparts(modelPath);
@@ -53,15 +59,10 @@ function [simOut, simMeta] = tRunSim(modelPath, opts)
 
     % Ensure xmlFile resolves on the current machine BEFORE touching any
     % other mask param that would force mask init to re-run mj_initbus.
-    % Saved example models sometimes carry an absolute developer path.
+    % Saved models may carry a relative MJCF name or another machine's path.
     currentXml = get_param(mjBlk, 'xmlFile');
     if exist(currentXml, 'file') ~= 2
-        resolvedXml = which('dummy.xml');
-        if isempty(resolvedXml)
-            resolvedXml = fullfile(fileparts(which('mj_maskinit')), 'dummy.xml');
-        end
-        assert(exist(resolvedXml,'file')==2, 'tRunSim:xmlNotFound', ...
-            'dummy.xml not found on path; install.m may not have been run.');
+        resolvedXml = resolveModelXml(mjBlk, currentXml, modelPath);
         set_param(mjBlk, 'xmlFile', resolvedXml);
         simMeta.xmlRebased = resolvedXml;
     end
@@ -76,12 +77,54 @@ function [simOut, simMeta] = tRunSim(modelPath, opts)
     end
     if ~isempty(opts.CustomHeight); safeSet('camHeight', mat2str(opts.CustomHeight)); end
 
+    if ~isempty(opts.Pacing); set_param(modelName, 'EnablePacing', opts.Pacing); end
+    if opts.CommentViewers
+        viewers = find_system(modelName, 'LookUnderMasks','all', 'FollowLinks','on', ...
+            'BlockType','VideoViewer');
+        for i = 1:numel(viewers)
+            set_param(viewers{i}, 'Commented', 'on');
+        end
+    end
+
     set_param(modelName, 'StopTime', opts.StopTime, ...
                          'SimulationMode', opts.SolverMode, ...
                          'FastRestart','off');
 
     simOut = sim(modelName, 'ReturnWorkspaceOutputs','on');
     simMeta.wallTime = toc(simMeta.startWall);
+end
+
+function xml = resolveModelXml(mjBlk, currentXml, modelPath)
+% Resolve the MJCF by file name on the MATLAB path (as the Plant mask does
+% for xmlFileRel), then next to the model file.
+    names = {currentXml};
+    try
+        names{end+1} = get_param(mjBlk, 'xmlFileRel');
+    catch
+        % older mask revision without xmlFileRel
+    end
+    modelFile = modelPath;
+    if ~isfile(modelFile)
+        modelFile = which(modelPath);
+    end
+    modelDir = fileparts(modelFile);
+    for i = 1:numel(names)
+        [~, base, ext] = fileparts(strtrim(names{i}));
+        file = [base ext];
+        if isempty(base)
+            continue
+        end
+        xml = which(file);
+        if isempty(xml) && ~isempty(modelDir) && isfile(fullfile(modelDir, file))
+            xml = fullfile(modelDir, file);
+        end
+        if ~isempty(xml)
+            return
+        end
+    end
+    error('tRunSim:xmlNotFound', ...
+        'MJCF "%s" used by %s is not on the MATLAB path or next to the model.', ...
+        currentXml, mjBlk);
 end
 
 function setIfPresent(blk, param, val)

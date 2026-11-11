@@ -22,7 +22,11 @@
 ## Other common binary file types
 *.docx binary
 *.exe binary
+*.gif binary
 *.jpg binary
+*.mp4 binary
 *.pdf binary
 *.png binary
+*.stl binary
+*.STL binary
 *.xlsx binary

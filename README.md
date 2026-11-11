@@ -2,7 +2,9 @@
 
 This repository provides a Simulink&reg; C-MEX S-Function block interface to the [MuJoCo&trade; physics engine](https://mujoco.org/).
 
+![Kinova Gen3 arm with a Robotiq 2F-85 gripper picking up and lifting a red cube](images/gen3_pick.gif)
 
+*[`mj_gen3_robotiq`](examples/mj_gen3_robotiq.slx): a Kinova Gen3 with a Robotiq 2F-85 gripper picks up a cube, seen through the model's overview camera ([1280×720 MP4](images/gen3_pick.mp4)).*
 
 Useful for,
 1. Robot simulation (mobile, biomimetics, grippers, robotic arm)
@@ -63,7 +65,26 @@ For source checkouts, `install` now also attempts to build and install the bundl
     
 Open the example model and run it in normal simulation mode.
 
-If the installation is successful, you should see a pendulum model running in a separate window and camera streams displayed by Video Viewer blocks (Computer Vision Toolbox).
+If the installation is successful, you should see a pendulum model running in a separate window. The IMU quaternion is shown on the Display block, and the last camera frames are logged to `out.rgbCamera`, `out.rgbPerspective`, `out.depthPerspective` and `out.segPerspective`. The Video Viewer chains (Computer Vision Toolbox) are commented out; uncomment one to watch a camera live.
+
+![mj_gettingStarted block diagram: a step command drives the MuJoCo Plant, whose sensor, RGB, depth and segmentation outputs feed the parser blocks and To Workspace logs](images/gettingStarted_diagram.png)
+
+## Examples
+
+All examples are in [`examples/`](examples). Each one has a regression test in [`tests/t_Examples.m`](tests/t_Examples.m) that runs it with pacing off and checks its outputs against [`tests/baselines`](tests/baselines). See [`tests/README.md`](tests/README.md).
+
+| Example | What it shows | Products beyond MATLAB and Simulink | Test tags |
+|---|---|---|---|
+| [`mj_gettingStarted`](examples/mj_gettingStarted.slx) | Vector control input, IMU sensor bus, and RGB, depth and segmentation from two 320×240 cameras. | Computer Vision Toolbox to view the cameras (optional). | `Examples` |
+| [`mj_gettingStarted_extended`](examples/mj_gettingStarted_extended.slx) | The Simulation Control ports: keyframe `initState`, `pause`, `reset`, `time` and the keyframe `state` output. | None. | `Examples` |
+| [`mj_res_test`](examples/mj_res_test.slx) | Per-camera resolutions (320×240 and 256×144) through the RGB, depth and segmentation outputs. | None. | `Examples` |
+| [`mj_monitorTune`](examples/mj_monitorTune.slx) | Code generation for the host target with Monitor & Tune. | Simulink Coder. | `Examples` |
+| [`mj_monitorTune_ROS`](examples/mj_monitorTune_ROS.slx) | Publishes the IMU (`/arm_imu`) and a camera image (`/block_camera`) as ROS 2 messages. | ROS Toolbox; Embedded Coder to deploy. | `Examples`, `ROS2` |
+| [`mj_gen3_robotiq`](examples/mj_gen3_robotiq.slx) | Kinova Gen3 + Robotiq 2F-85 pick-and-lift from a joint-space waypoint table, with a wrist RGB-D camera, an overview camera and scene sensors. See [its README](examples/gen3_robotiq_2f85/README.md). | Robotics System Toolbox only to re-solve the waypoints. | `Examples`, `Gen3` |
+
+![mj_gen3_robotiq block diagram: a waypoint table drives the arm and gripper through the control bus; sensor, wrist RGB, overview RGB and wrist depth outputs are logged](images/gen3_diagram.png)
+
+The images and video on this page are rendered by [`tools/render_readme_media.m`](tools/render_readme_media.m) from a desktop MATLAB session.
 
 ## Parametric Brick SDF
 
@@ -95,6 +116,9 @@ Sensors are output as a Simulink Bus.
 
 RGB and Depth buffers from cameras are output as vectors. These can be decoded to Simulink image/matrix using the RGB and Depth Parser blocks.  This version supports orthographic depth cameras with accurate depth measurements from inside the Depth Parser blocks.  For orthographic cameras it must be set to orthographic both in MuJoCo and the Depth camera block.
 
+![Wrist camera of mj_gen3_robotiq above the cube: RGB, depth and segmentation images side by side](images/camera_modes.png)
+
+*The `mj_gen3_robotiq` wrist camera at 640×360: RGB, depth (turbo colour map, near is blue) and segmentation (one colour per label).*
 *Resolution changes — global `<global offwidth/offheight>`, MJCF per-camera `<camera resolution="W H">`, or the per-camera mask-driven `camWidth`/`camHeight` — now propagate to the RGB and Depth Parser blocks automatically via `mj_parser_maskinit.m`. Restarting MATLAB or manually clearing the workspace bus definitions is no longer required.*
 
 ### Simulation Control and State I/O
@@ -111,6 +135,12 @@ The MuJoCo Plant mask has a **Simulation Control** tab with optional ports. Each
 | Reset input | `reset` (in) | A rising edge resets to `initState` if enabled, otherwise to the selected keyframe or the model defaults. |
 
 To continue a simulation where a previous one ended, log `state` or `fullState` and feed the last sample to `initState`. `mj_state2key(state, xmlFile)` also converts a keyframe-layout state into a `<key .../>` element that you can paste into the MJCF. These ports are the groundwork for model predictive control (iLQG, gradient descent) that rolls the model out from a given state.
+
+With an initial state input enabled, camera outputs are rendered from that state
+on the first output, including when physics is paused. The rendering worker
+starts before this first frame request; a camera wait exceeding 30 seconds reports an
+explicit simulation error instead of waiting indefinitely on the semaphore.
+Shutdown still joins the renderer; this is not a watchdog for a hung GPU driver.
 
 *Disabling an optional port removes it from the block, which deletes any lines connected to it in the parent model.*
 
@@ -240,8 +270,8 @@ Steps for building/rebuilding the C-MEX S-Function code. These instructions are 
     - `>> smoke_brick_sdf_plugin`
 
 ## Tips and Tricks
-- ***Code generation*** - The MuJoCo Plant block supports code generation (Simulink Coder) and monitor and tune for host target. Refer to mj_monitorTune.slx for more info.
-- ***Performance improvement*** - In case you want to reduce the mask initialization overhead, you can directly use the underlying S-Function. Select the MuJoCo Plant block and Ctrl+U to look under the subsystem mask. Make sure to call the initialization functions (whenever the MJCF XML model changes).
+- ***Code generation*** - The MuJoCo Plant block supports code generation (Simulink Coder) and monitor and tune for host target. Refer to [mj_monitorTune.slx](examples/mj_monitorTune.slx) for more info.
+- ***Performance improvement*** - Mask initialization caches the compiled MJCF and its bus definitions by file content (`mj_xmlcache`), so repeated model updates do not recompile an unchanged XML. In case you want to remove the remaining mask initialization overhead, you can directly use the underlying S-Function. Select the MuJoCo Plant block and Ctrl+U to look under the subsystem mask. Make sure to call the initialization functions (whenever the MJCF XML model changes).
 
 ## Limitations:
 
@@ -321,3 +351,4 @@ MuJoCo and GLFW libraries are dynamically linked against the S-Function and are 
 
 UR5e MJCF XML from [MuJoCo Menagerie](https://github.com/deepmind/mujoco_menagerie/tree/main/universal_robots_ur5e) was used for creating demo videos.
 
+The `mj_gen3_robotiq` example uses the Kinova Gen3 description and meshes from [Kinovarobotics/ros_kortex](https://github.com/Kinovarobotics/ros_kortex) (BSD, Copyright (c) 2018 Kinova inc.) and the Robotiq 2F-85 description and meshes from [ros-industrial/robotiq](https://github.com/ros-industrial/robotiq) (BSD, Copyright (c) 2013 ROS-Industrial). The licences are in [`examples/gen3_robotiq_2f85`](examples/gen3_robotiq_2f85/README.md).

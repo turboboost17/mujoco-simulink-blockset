@@ -1086,6 +1086,19 @@ for i = 1:numel(meshElems)
     [~, srcName, srcExt] = fileparts(srcPath);
     if isempty(srcExt), srcExt = '.stl'; end
 
+    if ~isfile(srcPath)
+        % Attached submodels (e.g. the staged gripper with meshdir="assets")
+        % are saved with bare file names, so look them up in the staged tree.
+        hits = dir(fullfile(sourceDir, '**', [srcName srcExt]));
+        hits = hits(~[hits.isdir] & ~startsWith({hits.folder}, meshesDir));
+        if ~isempty(hits)
+            srcPath = fullfile(hits(1).folder, hits(1).name);
+        else
+            warning('mujoco:xacro:meshNotFound', ...
+                'Mesh "%s" (%s) not found; the portable MJCF will not load.', meshName, meshFileRef);
+        end
+    end
+
     if startsWith(meshName, 'rq_')
         category = 'robotiq';
     elseif contains(lower(srcPath), [filesep 'collision' filesep])

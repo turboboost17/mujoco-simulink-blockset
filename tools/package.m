@@ -3,10 +3,10 @@
 % folder name, {files}
 fileList = {
     'blocks', {'*.xml', '*.m', '*.mex*', '*.pdb', '*.slx'}
-    'examples', {'*.slx', '*.xml'}
+    'examples', {'*.slx', '*.xml', '*.m', 'gen3_robotiq_2f85'}
     'plugins', {'brick_sdf'}
     'src', {'*'}
-    'tests', {'*.m', 'README.md', 'fixtures', 'utils'}
+    'tests', {'*.m', 'README.md', 'baselines', 'fixtures', 'utils'}
     'tools', {'*.m', '*.js', '*.mk', '*.json', 'Makefile'}
     '.', {'*.m', '*.txt', '*.md'}
     };
@@ -31,7 +31,13 @@ for folderIndex=1:length(fileList(:,1))
     for fileIndex=1:length(fileList{folderIndex, 2})
         files = fileList{folderIndex, 2};
         file = files{fileIndex};
-        status = copyfile(fullfile(folder, file), fullfile(packageFolder, folder));
+        source = fullfile(folder, file);
+        destination = fullfile(packageFolder, folder);
+        if isfolder(source)
+            % copyfile copies the contents of a folder, so name the target.
+            destination = fullfile(destination, file);
+        end
+        status = copyfile(source, destination);
         if status == 0
             failCount = failCount+1;
         end

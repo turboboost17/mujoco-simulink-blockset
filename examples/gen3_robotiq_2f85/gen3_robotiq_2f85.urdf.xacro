@@ -1,0 +1,68 @@
+<?xml version="1.0"?>
+<!--
+  Kinova Gen3 7-DoF + Robotiq 2F-85 with the MuJoCo sensor package, as used by
+  the mj_gen3_robotiq example. build_gen3_robotiq_example.m converts this file
+  with generate_mujoco_from_xacro_workspace, using the vendored
+  tests/fixtures/gen3_robotiq_ros2 workspace to resolve $(find kortex_description).
+
+  The <mujoco_inputs> block shows how example-specific MuJoCo settings are
+  layered on top of an unmodified robot description:
+    * gravcomp on the arm links mirrors the gravity compensation that the Gen3
+      low-level joint controller performs on the real robot, so the position
+      actuators track their setpoints without a steady-state sag;
+    * per-joint damping of 1 N*m*s/rad replaces the converter's generic default
+      (100), which would cap the joints at effort/damping = 0.09 rad/s for the
+      9 N*m wrist actuators;
+    * position-actuator gains follow the MuJoCo Menagerie Gen3 model (kp/kv
+      2000/100 on the large actuators, 500/50 on the small ones) instead of the
+      converter's generic kp 300 / kv 40, so the arm holds the unbalanced
+      gripper and payload with millimetre-level sag while staying within the
+      URDF effort limits;
+    * the D435i imager becomes a fixed overview camera (as if on a tripod in
+      front of the table), aimed at the robot and the pick area, with the
+      D435i colour sensor's 42 degree vertical field of view.
+-->
+<robot name="gen3_robotiq_2f85" xmlns:xacro="http://ros.org/wiki/xacro">
+
+  <!-- Same arguments as kortex_description/robots/gen3_robotiq_2f_85.xacro; the
+       converter fills ${arm}/${dof}/${gripper} include paths from these defaults. -->
+  <xacro:arg name="arm" default="gen3"/>
+  <xacro:arg name="dof" default="7"/>
+  <xacro:arg name="vision" default="true"/>
+  <xacro:arg name="gripper" default="robotiq_2f_85"/>
+  <xacro:arg name="sim" default="false"/>
+  <xacro:arg name="prefix" default=""/>
+  <xacro:arg name="sensors" default="true"/>
+
+  <xacro:include filename="$(find kortex_description)/robots/kortex_robot.xacro"/>
+  <xacro:load_robot arm="$(arg arm)" gripper="$(arg gripper)" dof="$(arg dof)" vision="$(arg vision)" sim="$(arg sim)" prefix="$(arg prefix)" sensors="$(arg sensors)"/>
+
+  <mujoco_inputs>
+    <processed_inputs>
+      <modify_element type="body" name="shoulder_link" gravcomp="1"/>
+      <modify_element type="body" name="half_arm_1_link" gravcomp="1"/>
+      <modify_element type="body" name="half_arm_2_link" gravcomp="1"/>
+      <modify_element type="body" name="forearm_link" gravcomp="1"/>
+      <modify_element type="body" name="spherical_wrist_1_link" gravcomp="1"/>
+      <modify_element type="body" name="spherical_wrist_2_link" gravcomp="1"/>
+      <modify_element type="body" name="bracelet_link" gravcomp="1"/>
+      <modify_element type="joint" name="joint_1" damping="1"/>
+      <modify_element type="joint" name="joint_2" damping="1"/>
+      <modify_element type="joint" name="joint_3" damping="1"/>
+      <modify_element type="joint" name="joint_4" damping="1"/>
+      <modify_element type="joint" name="joint_5" damping="1"/>
+      <modify_element type="joint" name="joint_6" damping="1"/>
+      <modify_element type="joint" name="joint_7" damping="1"/>
+      <modify_element type="position" name="joint_1" kp="2000" kv="100"/>
+      <modify_element type="position" name="joint_2" kp="2000" kv="100"/>
+      <modify_element type="position" name="joint_3" kp="2000" kv="100"/>
+      <modify_element type="position" name="joint_4" kp="2000" kv="100"/>
+      <modify_element type="position" name="joint_5" kp="500" kv="50"/>
+      <modify_element type="position" name="joint_6" kp="500" kv="50"/>
+      <modify_element type="position" name="joint_7" kp="500" kv="50"/>
+      <modify_element type="body" name="realsense_d435i_image_link" pos="1.3394 -0.7278 0.9117" quat="0.476591 -0.748097 -0.389435 0.248097"/>
+      <modify_element type="camera" name="realsense_d435i" fovy="42"/>
+    </processed_inputs>
+  </mujoco_inputs>
+
+</robot>
