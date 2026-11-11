@@ -1,6 +1,7 @@
 // Copyright 2022-2023 The MathWorks, Inc.
 #include <mutex>
 #include <condition_variable>
+#include <chrono>
 
 class binarySemp
 {
@@ -32,6 +33,17 @@ class binarySemp
         state = true;
         locker.unlock(); // mutex lock not needed anymore. not sure why we have to explicitly call this.
         cv.notify_one();
+    }
+
+    bool try_acquire_for(std::chrono::milliseconds timeout)
+    {
+        std::unique_lock<std::mutex> locker(mut);
+        if (!cv.wait_for(locker, timeout, [this](){ return state; }))
+        {
+            return false;
+        }
+        state = false;
+        return true;
     }
 
     private:

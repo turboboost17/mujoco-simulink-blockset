@@ -538,11 +538,10 @@ static void mdlStart(SimStruct *S)
         char keyframeName[PARAM_STRING_LIMIT];
         mxGetString(keyframeParam, keyframeName, PARAM_STRING_LIMIT - 1);
         keyframeIndex = sd.mi[miIndex]->findKeyframe(keyframeName);
-        if (keyframeIndex >= 0)
-        {
-            mj_resetDataKeyframe(sd.mi[miIndex]->get_m(), sd.mi[miIndex]->get_d(), keyframeIndex);
-        }
     }
+    // Reset also runs mj_forward, so the t = 0 sensor, state and camera
+    // outputs describe the initial state even without a keyframe.
+    sd.mi[miIndex]->reset(keyframeIndex);
     ssSetIWorkValue(S, KEYFRAME_IW_IDX, keyframeIndex);
     ssSetIWorkValue(S, INIT_DONE_IW_IDX, 0);
     ssSetIWorkValue(S, RESET_PREV_IW_IDX, 0);
@@ -687,12 +686,6 @@ static void mdlUpdate(SimStruct *S, int_T tid)
     {
         ssSetLocalErrorStatus(S, "MuJoCo model not initialized. Check XML file path.");
         return;
-    }
-
-    if(!sd.renderingThreadStarted)
-    {
-        sd.renderingThreadStarted = true;
-        sd.renderingThread = std::thread(renderingThreadFcn);
     }
 
     // progress simulation by 1 time step in discrete time
@@ -946,6 +939,13 @@ static void mdlOutputs(SimStruct *S, int_T tid)
     }
     y[index] = static_cast<double>(nSensors); // last element is a dummy to handle empty sensor case
 
+    // mdlOutputs precedes mdlUpdate; initialization/reset can request a frame immediately.
+    if(!sd.renderingThreadStarted)
+    {
+        sd.renderingThreadStarted = true;
+        sd.renderingThread = std::thread(renderingThreadFcn);
+    }
+
     // Render camera based on the current states. mdlupdate will be called after mdloutputs and update moves the time tk to tk+1
     if(miTemp->offscreenCam.size() != 0)
     {
@@ -958,7 +958,11 @@ static void mdlOutputs(SimStruct *S, int_T tid)
                 miTemp->shouldCameraRenderNow = true;
             }
 #ifdef MATLAB_MEX_FILE
-            miTemp->cameraSync.acquire(); // blocking till offscreen buffer is rendered
+            if (!miTemp->cameraSync.try_acquire_for(std::chrono::seconds(30)))
+            {
+                ssSetLocalErrorStatus(S, "MuJoCo camera rendering timed out after 30 seconds.");
+                return;
+            }
 #endif
 
             // ssPrintf("sim time=%lf & render time=%lf\n", miTemp->get_d()->time, miTemp->lastRenderTime);

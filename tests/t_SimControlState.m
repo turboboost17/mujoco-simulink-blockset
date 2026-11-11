@@ -6,6 +6,12 @@ classdef t_SimControlState < matlab.unittest.TestCase
     properties
         TmpDir
         XmlPath
+        CameraXmlPath
+    end
+
+    properties (TestParameter)
+        cameraInitMode = {'Keyframe vector', 'Full state vector'}
+        cameraRendering = {'None', 'Local', 'Global'}
     end
 
     methods (TestClassSetup)
@@ -39,6 +45,15 @@ classdef t_SimControlState < matlab.unittest.TestCase
                 '    <key name="home" time="0" qpos="0.3 0.6 0 0.3 1 0 0 0" ctrl="0" mpos="0.5 0 0.5" mquat="1 0 0 0"/>\n' ...
                 '  </keyframe>\n' ...
                 '</mujoco>\n']);
+            fclose(fid);
+            testCase.CameraXmlPath = fullfile(testCase.TmpDir, 'sim_control_cameras.xml');
+            xml = strrep(fileread(testCase.XmlPath), '<worldbody>', ...
+                ['<visual><global offwidth="64" offheight="48"/></visual><worldbody>' ...
+                 '<camera name="front" pos="0 -3 2" xyaxes="1 0 0 0 0.3 1"/>' ...
+                 '<camera name="top" pos="0 0 3"/>']);
+            xml = strrep(xml, 'name="home" time="0"', 'name="home" time="9"');
+            fid = fopen(testCase.CameraXmlPath, 'w');
+            fprintf(fid, '%s', xml);
             fclose(fid);
         end
     end
@@ -155,8 +170,71 @@ classdef t_SimControlState < matlab.unittest.TestCase
         end
     end
 
+    methods (Test, TestTags = {'Rendering','SimControlState'})
+        function cameraKeyframeBeforeFirstUpdate(testCase, cameraRendering)
+            [mdl, blk] = testCase.buildModel('Both', 'None', true, true, true);
+            set_param(blk, 'renderingType', cameraRendering);
+            set_param([mdl '/pauseSig'], 'Before', '1', 'After', '1');
+            set_param([mdl '/resetSig'], 'Time', '0.004', 'Before', '0', 'After', '1');
+            testCase.verifyCameraRun(mdl);
+            testCase.verifyCameraRun(mdl);
+        end
+
+        function cameraInitializationAndReset(testCase, cameraInitMode, cameraRendering)
+            reference = testCase.buildModel('Both', 'None', false, false);
+            out = sim(reference, 'StopTime', '0');
+            x0 = testCase.cameraInitialState(out, cameraInitMode);
+            [mdl, blk] = testCase.buildModel('Both', cameraInitMode, true, true, true);
+            set_param(blk, 'renderingType', cameraRendering);
+            set_param([mdl '/x0'], 'Value', mat2str(x0, 17));
+            % Hold physics from the first output; reset while still paused.
+            set_param([mdl '/pauseSig'], 'Before', '1', 'After', '1');
+            set_param([mdl '/resetSig'], 'Time', '0.004', 'Before', '0', 'After', '1');
+            testCase.verifyCameraRun(mdl);
+            testCase.verifyCameraRun(mdl);
+        end
+    end
+
     methods (Access = private)
-        function [mdl, blk] = buildModel(testCase, stateOut, initIn, pauseOn, resetOn)
+        function x0 = cameraInitialState(testCase, out, mode)
+            if strcmp(mode, 'Full state vector')
+                x0 = testCase.matrix(testCase.signal(out, 'fullState')).';
+            else
+                s = testCase.signal(out, 'state');
+                x0 = [s.time.Data(1); s.qpos.Data(:); s.qvel.Data(:); ...
+                    s.ctrl.Data(:); s.mpos.Data(:); s.mquat.Data(:)];
+            end
+            x0(1) = 9;
+        end
+
+        function verifyCameraRun(testCase, mdl)
+            started = tic;
+            out = sim(mdl, 'StopTime', '0.008');
+            testCase.verifyLessThan(toc(started), 30, 'Camera startup/reset must not block');
+            t = testCase.signal(out, 'time');
+            testCase.verifyEqual(t.Data(:), 9 * ones(numel(t.Data), 1), 'AbsTol', 1e-12);
+            names = {'rgb', 'depth', 'segment'};
+            channels = [3 1 3];
+            for k = 1:numel(names)
+                data = testCase.matrix(testCase.signal(out, names{k}));
+                cameraWidth = 64 * 48 * channels(k);
+                testCase.assertSize(data, [5, 2 * cameraWidth + 1]);
+                testCase.verifyTrue(all(isfinite(data(:))));
+                for camera = 1:2
+                    firstFrame = data(1, (camera-1)*cameraWidth + (1:cameraWidth));
+                    testCase.verifyTrue(any(firstFrame ~= 0), 'First camera frame must be populated');
+                end
+            end
+        end
+
+        function [mdl, blk] = buildModel(testCase, stateOut, initIn, pauseOn, resetOn, camerasOn)
+            if nargin < 6
+                camerasOn = false;
+            end
+            xmlPath = testCase.XmlPath;
+            if camerasOn
+                xmlPath = testCase.CameraXmlPath;
+            end
             mdl = matlab.lang.makeValidName(['tSimCtrl_' char(java.util.UUID.randomUUID)]);
             mdl = mdl(1:min(end, 40));
             new_system(mdl);
@@ -165,9 +243,10 @@ classdef t_SimControlState < matlab.unittest.TestCase
             blk = [mdl '/plant'];
             add_block('mjLib/MuJoCo Plant', blk, 'Position', [200 100 400 300]);
             onoff = {'off', 'on'};
-            set_param(blk, 'xmlFileRel', testCase.XmlPath, 'xmlFile', testCase.XmlPath, ...
-                'renderingType', 'None', 'rgbOutOption', 'off', 'depthOutOption', 'off', ...
-                'segmentationOutOption', 'off', 'keyframeName', '''home''', 'controlInterfaceType', 'Vector', ...
+            set_param(blk, 'xmlFileRel', xmlPath, 'xmlFile', xmlPath, ...
+                'renderingType', 'None', 'rgbOutOption', onoff{camerasOn+1}, 'depthOutOption', onoff{camerasOn+1}, ...
+                'segmentationOutOption', onoff{camerasOn+1}, 'keyframeName', '''home''', 'controlInterfaceType', 'Vector', ...
+                'camWidth', '64', 'camHeight', '48', 'cameraSampleTime', '0.002', ...
                 'timeOutOption', 'on', 'stateOutOption', stateOut, 'initStateInOption', initIn, ...
                 'pauseInOption', onoff{pauseOn+1}, 'resetInOption', onoff{resetOn+1});
             set_param(mdl, 'SolverType', 'Fixed-step', 'Solver', 'FixedStepDiscrete', ...
@@ -195,7 +274,7 @@ classdef t_SimControlState < matlab.unittest.TestCase
             % Name model outports after the plant outports for lookup
             set_param(mdl, 'SimulationCommand', 'update');
             ph = get_param(blk, 'PortHandles');
-            outNames = {'sensor', 'time', 'state', 'fullState'};
+            outNames = {'sensor', 'rgb', 'depth', 'segment', 'time', 'state', 'fullState'};
             present = cellfun(@(n) strcmp(get_param([blk '/' n], 'BlockType'), 'Outport'), outNames);
             outNames = outNames(present);
             for k = 1:numel(outNames)
