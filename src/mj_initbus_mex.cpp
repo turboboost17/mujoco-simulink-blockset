@@ -46,7 +46,7 @@ class MexFunction: public matlab::mex::Function
         if(inputs[0].getType() == ArrayType::CHAR)
         {
             CharArray path = inputs[0];
-            pathStr = path.toAscii();
+            pathStr = path.toUTF8();
         }
         else
         {
@@ -78,7 +78,7 @@ class MexFunction: public matlab::mex::Function
         std::shared_ptr<MujocoModelInstance> mi = std::make_shared<MujocoModelInstance>();
         if(mi->initMdl(pathStr, false, false) != 0)
         {
-            printError("Unable to load file");
+            printError("Unable to load file: " + mi->lastError);
         }
         mi->cami = cameraBusInterface(mi->get_m(), camWidths, camHeights);
 
@@ -436,4 +436,3 @@ class MexFunction: public matlab::mex::Function
     }
 
 };
-

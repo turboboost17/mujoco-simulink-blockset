@@ -29,7 +29,7 @@ class MexFunction: public matlab::mex::Function
         if(inputs[0].getType() == ArrayType::CHAR)
         {
             CharArray path = inputs[0];
-            pathStr = path.toAscii();
+            pathStr = path.toUTF8();
         }
         else
         {
@@ -39,7 +39,7 @@ class MexFunction: public matlab::mex::Function
         MujocoModelInstance mi;
         if(mi.initMdl(pathStr, false) != 0)
         {
-            printError("Unable to load file");
+            printError("Unable to load file: " + mi.lastError);
         }
 
         // sensor bus
@@ -65,4 +65,3 @@ class MexFunction: public matlab::mex::Function
     }
 
 };
-

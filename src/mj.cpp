@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h> 
 #include <fstream>
+#include <cstdio>
 
 // STATIC AND GLOBALS
 
@@ -70,15 +71,22 @@ std::vector<std::filesystem::path> pluginDirectoryCandidates(const std::string& 
 {
     std::vector<std::filesystem::path> candidates;
 
+#ifdef _WIN32
+    if(const wchar_t* envPluginDir = _wgetenv(L"MUJOCO_PLUGIN_DIR"))
+    {
+        addCandidate(candidates, std::filesystem::path(envPluginDir));
+    }
+#else
     if(const char* envPluginDir = std::getenv("MUJOCO_PLUGIN_DIR"))
     {
-        addCandidate(candidates, envPluginDir);
+        addCandidate(candidates, std::filesystem::u8path(envPluginDir));
     }
+#endif
 
     std::error_code ec;
     if(!xmlFile.empty())
     {
-        std::filesystem::path xmlPath(xmlFile);
+        std::filesystem::path xmlPath = std::filesystem::u8path(xmlFile);
         std::filesystem::path absoluteXmlPath = std::filesystem::absolute(xmlPath, ec);
         if(!ec)
         {
@@ -140,7 +148,7 @@ void loadPluginLibrariesForXml(const std::string& xmlFile)
     {
         if(hasPluginLibrary(pluginDir))
         {
-            mj_loadAllPluginLibraries(pluginDir.string().c_str(), nullptr);
+            mj_loadAllPluginLibraries(pluginDir.u8string().c_str(), nullptr);
             pluginLibrariesLoaded = true;
             return;
         }
@@ -152,6 +160,13 @@ using std::shared_ptr;
 
 mjModel* mj_loadXMLWithPlugins(const std::string& file, const mjVFS* vfs, char* error, int error_sz)
 {
+    if(mj_version() != mjVERSION_HEADER)
+    {
+        std::snprintf(error, error_sz,
+            "MuJoCo header/runtime mismatch: compiled with %d, loaded %d. Rebuild all MEX files and plugins with the installed SDK.",
+            mjVERSION_HEADER, mj_version());
+        return nullptr;
+    }
     loadPluginLibrariesForXml(file);
     return mj_loadXML(file.c_str(), vfs, error, error_sz);
 }
@@ -171,6 +186,7 @@ int MujocoModelInstance::initMdl(std::string file, bool shouldInitCam, bool shou
     m = mj_loadXMLWithPlugins(file, 0, err, 1000);
     if (!m) 
     {
+        lastError = err;
         return -1;
     }
 
@@ -643,6 +659,7 @@ guiErrCodes MujocoGUI::initInThread(offscreenSize *offSize, bool stopAtOffScreen
     // upload GPU assets
     mjv_makeScene(sceneAssetModel->get_m(), &scn, 2000);
     mjr_makeContext(sceneAssetModel->get_m(), &con, mjFONTSCALE_100);
+    con.readDepthMap = mjDEPTH_ZERONEAR;
 
     // Set target for the current context and verify the same
     if (target == MJ_OFFSCREEN)

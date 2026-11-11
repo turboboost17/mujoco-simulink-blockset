@@ -63,7 +63,7 @@ public:
             xmlPath = std::string(sa[0]);
         } else if (inputs[0].getType() == matlab::data::ArrayType::CHAR) {
             matlab::data::CharArray ca = inputs[0];
-            xmlPath = ca.toAscii();
+            xmlPath = ca.toUTF8();
         } else {
             error("Input must be a string or char (path to MJCF XML file)");
         }

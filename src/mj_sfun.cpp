@@ -11,6 +11,8 @@
 #include <mutex>
 #include <memory>
 #include <algorithm>
+#include <codecvt>
+#include <locale>
 #ifdef __linux__
 #include <unistd.h>
 #include <linux/limits.h>
@@ -257,12 +259,42 @@ static void scrollCallback(GLFWwindow *window, double xoffset, double yoffset)
 // }
 
 // HELPERS -----------------------------------------------------
+std::string getUtf8Param(SimStruct *S, int index)
+{
+    const mxArray *param = ssGetSFcnParam(S, index);
+#ifdef MATLAB_MEX_FILE
+    char *text = mxArrayToUTF8String(param);
+    if(!text)
+    {
+        ssSetLocalErrorStatus(S, "Unable to convert MuJoCo string parameter to UTF-8.");
+        return {};
+    }
+    std::string result(text);
+    mxFree(text);
+    return result;
+#else
+    // Generated non-inlined S-functions store character code units as doubles.
+    const real_T *data = mxGetPr(param);
+    std::u16string text;
+    for(size_t i = 0; i < mxGetNumberOfElements(param); ++i)
+    {
+        text.push_back(static_cast<char16_t>(data[i]));
+    }
+    try
+    {
+        return std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t>{}.to_bytes(text);
+    }
+    catch(const std::range_error&)
+    {
+        ssSetLocalErrorStatus(S, "Invalid UTF-16 in MuJoCo string parameter.");
+        return {};
+    }
+#endif
+}
+
 std::string getXmlFilePath(SimStruct *S)
 {
-    const mxArray *fileMexPtr = ssGetSFcnParam(S, XML_PARAM_INDEX);
-    char file[FILE_PATH_LIMIT];
-    mxGetString(fileMexPtr, file, FILE_PATH_LIMIT-1);
-    std::string filePath(file);
+    std::string filePath = getUtf8Param(S, XML_PARAM_INDEX);
 
 #ifdef __linux__
     struct stat st;
@@ -470,6 +502,10 @@ static void mdlStart(SimStruct *S)
 
     // RESOURCE ALLOCATION...
     std::string file = getXmlFilePath(S);
+    if(ssGetLocalErrorStatus(S))
+    {
+        return;
+    }
     /* 
         create a unique pointer to instance and assign to mi.
         Had to be done since the instance cannot be movied/copied to another address due to mutex.
@@ -503,7 +539,8 @@ static void mdlStart(SimStruct *S)
     // MODEL INIT
         if(sd.mi[miIndex]->initMdl(file, shouldInitCam, false) != 0)
     {
-         static std::string initErr = "Unable to load MuJoCo model: " + file;
+         static std::string initErr;
+         initErr = "Unable to load MuJoCo model: " + file + "\n" + sd.mi[miIndex]->lastError;
          ssSetLocalErrorStatus(S, initErr.c_str());
        return;
     }
@@ -534,9 +571,11 @@ static void mdlStart(SimStruct *S)
     int keyframeIndex = -1;
     if (ssGetSFcnParamsCount(S) > KEYFRAME_PARAM_INDEX)
     {
-        const mxArray *keyframeParam = ssGetSFcnParam(S, KEYFRAME_PARAM_INDEX);
-        char keyframeName[PARAM_STRING_LIMIT];
-        mxGetString(keyframeParam, keyframeName, PARAM_STRING_LIMIT - 1);
+        std::string keyframeName = getUtf8Param(S, KEYFRAME_PARAM_INDEX);
+        if(ssGetLocalErrorStatus(S))
+        {
+            return;
+        }
         keyframeIndex = sd.mi[miIndex]->findKeyframe(keyframeName);
     }
     // Reset also runs mj_forward, so the t = 0 sensor, state and camera

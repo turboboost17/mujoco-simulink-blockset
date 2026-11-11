@@ -29,7 +29,7 @@ class MexFunction: public matlab::mex::Function
         if(inputs[0].getType() == ArrayType::CHAR)
         {
             CharArray path = inputs[0];
-            pathStr = path.toAscii();
+            pathStr = path.toUTF8();
         }
         else
         {
@@ -39,7 +39,7 @@ class MexFunction: public matlab::mex::Function
         MujocoModelInstance mi;
         if(mi.initMdl(pathStr, false) != 0)
         {
-            printError("Unable to load and init file");
+            printError("Unable to load and init file: " + mi.lastError);
         }
 
         // https://github.com/deepmind/dm_control/blob/20cef21e2554592cd7fad0bb32c169aff2fe72bc/dm_control/mujoco/engine.py#L861
@@ -71,4 +71,3 @@ class MexFunction: public matlab::mex::Function
     }
 
 };
-

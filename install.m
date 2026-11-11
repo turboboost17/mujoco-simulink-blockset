@@ -12,7 +12,7 @@ arguments
     target {mustBeMember(target, {'', 'ros2'})} = ''
 end
 
-MJ_VER = '3.17.0';
+MJ_VER = '4.0.0';
 GLFW_VER = '3.3.7';
 urlsList = fileread("tools/links.json");
 blockPath = './blocks/';
@@ -81,8 +81,14 @@ end
 savepath
 
 %% MEX Build configuration
-if ispref('mujoco')
-    rmpref('mujoco');
+% Replace only the prefs install owns; device-profile prefs such as
+% ros2TargetArch and ros2CredentialCache must survive an SDK upgrade.
+installPrefs = {'MJ_VER', 'linkPaths', 'incPaths', 'srcPaths', ...
+    'glfwIncPath', 'glfwImportLibPath', 'ros2Archs', 'ros2Paths', 'ros2SrcPaths'};
+for k = 1:numel(installPrefs)
+    if ispref('mujoco', installPrefs{k})
+        rmpref('mujoco', installPrefs{k});
+    end
 end
 
 addpref('mujoco', 'MJ_VER', MJ_VER);
@@ -189,11 +195,21 @@ localBuildBrickSdfPlugin();
         libraryFolder = 'lib';
         downloadfolder = fullfile(pwd, libraryFolder, arch, name);
         urlJson = jsondecode(urlsList);
+        % Entries with and without "sha256" decode to a cell array.
+        entries = urlJson.files;
+        if ~iscell(entries)
+            entries = num2cell(entries);
+        end
         downloadLink = '';
-        for i = 1:length(urlJson.files)
-            obj = urlJson.files(i);
+        expectedSha256 = '';
+        for i = 1:numel(entries)
+            obj = entries{i};
             if strcmp(obj.name, name) && strcmp(obj.version, version) && strcmp(obj.arch, arch)
                 downloadLink = obj.downloadLink;
+                expectedSha256 = '';
+                if isfield(obj, 'sha256')
+                    expectedSha256 = lower(char(obj.sha256));
+                end
             end
         end
 
@@ -207,24 +223,36 @@ localBuildBrickSdfPlugin();
         disp('Download URL is:');
         disp(downloadLink);
 
+        [~, ~, ext] = fileparts(downloadLink);
+        if ~ismember(ext, {'.zip', '.gz'})
+            error('mujoco:install:unknownExtension', ...
+                'Unknown extension %s. Unable to extract archive.', ext);
+        end
+        downloadFile = fullfile(libraryFolder, strcat('download_', arch, ext));
+        if ~isfolder(libraryFolder)
+            mkdir(libraryFolder);
+        end
+        websave(downloadFile, downloadLink);
+        if ~isempty(expectedSha256)
+            actualSha256 = fileSha256(downloadFile);
+            if ~strcmp(actualSha256, expectedSha256)
+                delete(downloadFile);
+                error('mujoco:install:checksumMismatch', ...
+                    'SHA-256 mismatch for %s\n  expected %s\n  actual   %s', ...
+                    downloadLink, expectedSha256, actualSha256);
+            end
+            disp("SHA-256 verified: " + actualSha256);
+        end
         keepPlaceholder = isfile(fullfile(downloadfolder, '.gitkeep'));
         if isfolder(downloadfolder)
             disp(' ')
             disp('folder exists already. it will be replaced');
             rmdir(downloadfolder, 's');
         end
-
-        [~, ~, ext] = fileparts(downloadLink);
-        downloadFile = fullfile(libraryFolder, strcat('download_', arch, ext));
-        mkdir(libraryFolder);
-        websave(downloadFile, downloadLink);
         if strcmp(ext, '.zip')
             unzip(downloadFile, downloadfolder);
         elseif strcmp(ext, '.gz')
             untar(downloadFile, downloadfolder);
-        else
-            error('mujoco:install:unknownExtension', ...
-                'Unknown extension %s. Unable to extract archive.', ext);
         end
         if keepPlaceholder
             placeholder = fopen(fullfile(downloadfolder, '.gitkeep'), 'w');
@@ -348,4 +376,27 @@ function safeCopyDll(srcFile, destDir)
         end
     end
     copyfile(srcFile, destDir, 'f');
+end
+
+function hex = fileSha256(file)
+%FILESHA256 Lowercase hex SHA-256 of a file.
+    md = java.security.MessageDigest.getInstance('SHA-256');
+    fid = fopen(file, 'r');
+    if fid < 0
+        error('mujoco:install:checksumOpen', 'Could not open %s', file);
+    end
+    cleanup = onCleanup(@() fclose(fid));
+    while true
+        chunk = fread(fid, 8*1024*1024, '*uint8');
+        if isempty(chunk)
+            break;
+        end
+        md.update(typecast(chunk, 'int8'));
+    end
+    [message, number] = ferror(fid);
+    if number ~= 0 && ~feof(fid)
+        error('mujoco:install:checksumRead', 'Could not read %s: %s', file, message);
+    end
+    digest = typecast(int8(md.digest()), 'uint8');
+    hex = lower(reshape(dec2hex(digest, 2).', 1, []));
 end

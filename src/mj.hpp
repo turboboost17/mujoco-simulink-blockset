@@ -95,6 +95,7 @@ private:
     // disable copy constructor
     MujocoModelInstance(const MujocoModelInstance &mi);
 public:
+    std::string lastError;
     std::mutex dMutex; // mutex for model data access 
 
     // cameras in the model instance

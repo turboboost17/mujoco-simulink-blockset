@@ -12,6 +12,11 @@ Git release tags use `M.m.p.r`: `M.m.p` is the bundled MuJoCo version and
 
 ## Current baseline
 
+- **MuJoCo 4.0.0 upgrade (2026-11-11)**: matching Windows, Linux x86_64
+  and aarch64 SDKs are SHA-256 verified; all six MEX targets and the brick
+  plugin are rebuilt. See the 4.0 upgrade notes for local/WSL/Pi evidence,
+  numeric drift and the desktop restart requirement.
+
 - **MuJoCo 3.12.0 -> 3.17.0 upgrade (2026-10-30)**: Windows, Linux x86_64,
   and Linux aarch64 SDKs are pinned to 3.17.0. All six MEX targets and the
   brick SDF plugin rebuilt without C API source changes. The release helper
@@ -123,7 +128,7 @@ environment is present.
 
 ### Environment / supply chain
 
-- **MuJoCo 3.17.0**: current target. Keep `multiccd` A/B checks from 3.8;
+- **MuJoCo 4.0.0**: current target. Keep `multiccd` A/B checks from 3.8;
   additionally review nonzero `gap`, free-body `implicitfast`, DC motors,
   custom texture assets, finite textured primitives, and mocap contact/raycast
   behavior when those features appear in user models. Since 3.12.0.1 the
@@ -162,14 +167,74 @@ environment is present.
   for high-throughput rendering/contact-heavy simulation. Treat them as
   complementary backends, not a replacement for the Simulink S-function path.
 
-### Future: model predictive control
+### Future: native controller blocks
 
-- **Rollouts from a given state**: the `initState`/`fullState` ports allow
-  restarting from any state. iLQG or gradient-based MPC needs many short
-  rollouts per control step, so add a MEX (or MATLAB System object) that
-  copies `mjData`, rolls out a control sequence and returns costs and
-  finite-difference derivatives (`mjd_transitionFD`) without stepping the
-  plant. Reference: MuJoCo MPC and arXiv:2512.21109.
+These are roadmap items, not implemented blocks or real-time guarantees.
+The Gen3 + Robotiq example is the initial fixture; keep the native C++ plant
+and classic renderer independent of Python, JAX and controller dependencies.
+
+1. **Shared kinematics/dynamics utilities.** Add a C++ library with a thin
+   MEX interface for site poses, `mj_jacSite`, `mj_jacDot`, inertia through
+   `mj_fullM`/`mj_solveM`, and bias forces. Use named arm joints and sites,
+   not positional slices of `qpos`: the gripper and free objects are also in
+   the model. This supports damped IK, task-space retargeting and OSC
+   without a differentiable/JAX runtime. Test Jacobians against finite
+   differences, quaternion/tangent-space conventions, singular
+   configurations, torque limits and the seven-joint Gen3 chain.
+2. **Batch-rollout MEX, then iLQR/predictive-sampling MPC.** Give the
+   controller its own `mjModel` and data, separate from the plant and GL
+   thread. Wrap the native [MuJoCo batch API](https://github.com/google-deepmind/mujoco/blob/4.0.0/include/mujoco/mjbatch.h)
+   (`mjb_makeBatch`, `mjb_rollout`, per-world `mjb_status`/`mjb_error`) rather
+   than creating many Simulink plants or another rollout thread pool.
+   Pack MATLAB arrays explicitly into the API's world/time/component
+   layout; check dimensions and report individual rollout failures.
+   Preserve integration state, warm starts, plugins and sleep history;
+   use persistent per-world data when required. Include runtime version,
+   model fingerprint and state signature in snapshots.
+   Use `mjd_transitionFD` for local linearizations; its `2*nv+na` tangent
+   state is not the full integration-state vector or a raw `qpos` vector.
+   Begin with synchronous deterministic operation and a configurable
+   horizon; investigate 50-100 Hz and a 0.5 s horizon on the Gen3. An
+   opt-in asynchronous worker should publish sequence numbers, solution
+   age, deadline misses and solve status. Define stale-solution and failed
+   solve handling explicitly; do not silently reuse controls indefinitely.
+3. **OSC + CBF safety-filter block.** Use
+   [StanfordASL/oscbf](https://github.com/StanfordASL/oscbf) as the formulation
+   reference, not a required Python dependency. Its public implementation
+   uses URDF-derived dynamics and manually defined collision geometry;
+   do not assume an MJCF adapter or complete collision constraints exist.
+   Implement the selected formulation in C++ over the shared dynamics
+   library and evaluate an embedded QP solver:
+   [DAQP](https://github.com/darnstrom/daqp),
+   [ProxQP](https://github.com/Simple-Robotics/proxsuite), or
+   [OSQP](https://github.com/osqp/osqp).
+   Review the exact version's licence, transitive dependencies, generated
+   code and target support before selection; avoid an LGPL dependency.
+   Treat 1 kHz as a target to measure, not a portable promise. Exercise
+   joint/torque limits, task consistency, singularities, constraint
+   infeasibility and missed deadlines; return explicit status and use a
+   separately validated supervisory fallback. The sample's position
+   actuators are not torque inputs: create a distinct torque-controlled
+   fixture before evaluating a torque-domain OSCBF controller.
+4. **Simulink/ROS 2 integration and acceptance.** Start with a MATLAB MEX
+   prototype and fixed-size C++ S-functions, then code generation for
+   Linux PC, WSL and Raspberry Pi. Use Rate Transition blocks and bounded
+   buffers between the MPC and faster OSC rates. Measure worst-case
+   latency, allocation behavior and thread oversubscription on each
+   target with camera load both on and off; lower MPC rate/horizon on Pi
+   if necessary. Compare batch and serial rollouts, deterministic replay,
+   derivatives, Gen3 tracking and deadline diagnostics before deployment.
+   Hardware use additionally requires actuator-interface, model-error and
+   independent safety validation; simulation constraint satisfaction
+   alone does not establish hardware safety.
+
+**MATLAB/MPC Toolbox interop:** `nlmpc`/`nlmpcMultistage` can call a MuJoCo
+state function or custom solver, but do not provide a built-in MuJoCo batch
+rollout controller. `parsim`/`batchsim` are for offline simulation, not an
+in-cycle real-time rollout service. Keep the rollout interface reusable
+from MATLAB optimization experiments and from the native controller block.
+
+Related simulation-control follow-ups:
 - **`mujoco_ros2_control` parity**: `~/step_simulation` (single step while
   paused) and `~/set_free_joint_state` have no Simulink counterpart yet.
   `reset_world` keyframe selection by name and `state_overrides` are not
@@ -195,10 +260,10 @@ environment is present.
 
 ## MuJoCo 4.0 Compatibility Review (2026-11-09)
 
-Latest stable: [4.0.0](https://github.com/google-deepmind/mujoco/releases/tag/4.0.0),
-released 2026-11-06. The installed SDK and installer remain at 3.17.0.
-This is a source/documentation review, not certification of a 4.0 runtime;
-no runtime upgrade is included in the keyframe initialization fix.
+Review target: [4.0.0](https://github.com/google-deepmind/mujoco/releases/tag/4.0.0),
+released 2026-11-06. This review preceded the runtime upgrade; the independent
+keyframe initialization fix was first validated on 3.17.0. The installer now
+targets 4.0.0; see the upgrade notes below for runtime validation.
 Sources: [4.0 changelog](https://mujoco.readthedocs.io/en/4.0.0/changelog.html),
 [state definitions](https://github.com/google-deepmind/mujoco/blob/4.0.0/include/mujoco/mjtype.h),
 and [batch API](https://github.com/google-deepmind/mujoco/blob/4.0.0/include/mujoco/mjbatch.h).
@@ -283,6 +348,62 @@ SDKs on all platforms; all local core/state/rendering tests; numeric brick
 and actuator/IMU baselines; generated ROS 2 build plus strict changing
 camera/clock checks on WSL/Pi. Do not advertise 4.0 support from this review
 alone.
+
+## MuJoCo 4.0 Upgrade Notes
+
+The installer targets 4.0.0 on Windows x86_64, Linux x86_64 and Linux aarch64;
+the blockset release identifier is 4.0.0.0. All three archives were verified
+against the published SHA-256 files and GitHub release digests. The installer
+now checks pinned hashes before deleting an installed SDK, and preserves
+device-profile preferences during SDK replacement.
+
+All six MEX targets (including the label-map helper), the brick SDF plugin
+and its native smoke/stability executables build against the 4.0 headers.
+The shared model loader checks the header/runtime version before loading
+plugins or XML and preserves MuJoCo's XML compiler diagnostic. MATLAB
+character paths use UTF-8 in the S-function and metadata MEX helpers;
+filesystem plugin-directory discovery also preserves UTF-8. Generated
+non-inlined S-functions convert their character-code-unit parameters to
+UTF-8 rather than truncating them to single-byte characters.
+
+The renderer remains classic OpenGL and explicitly uses
+`mjDEPTH_ZERONEAR`; existing parsers therefore retain their depth convention.
+Example MJCF files already pin `headlight active="1"`. No removed cable
+plugin, `<composite>`, `flexvert`, flex or `sidesite` usage was found in the
+shipped model sources. The Gen3 MJCF compiles without regeneration.
+Full-state widths still come from `mj_stateSize(mjSTATE_INTEGRATION)`,
+including plastic state on models that use it; keyframe vectors are not
+full-state snapshots.
+
+The five executable example scenarios passed their behavior checks before
+recording `tests/baselines/examples_4.0.0.json`. Compared with 3.17, physics
+metrics differ by at most 2.6e-15, depth and segmentation metrics are
+unchanged, and the largest RGB channel-mean change is 0.302/255. The Gen3
+cube lift remains 0.1483 m. New compatibility tests cover gravity readings
+for fixed, mocap and dynamic-at-rest accelerometers, non-ASCII XML/include/
+mesh paths through the helpers and plant, and preservation of an invalid
+XML attribute in the compiler error.
+
+The native RK4 brick-stack checker passes without changing the model or
+thresholds: RMS angular speed 0.22685 rad/s, peak penetration 0.14082 mm,
+and zero warnings (3.17: 0.228 rad/s and 0.141 mm).
+
+The regression run recorded 90 passes, one failure and no incomplete tests
+(`tests/results/upgrade-4.0.0.json`); the sole failure was a one-tick clock
+change in the Pi pause assertion. The isolated strict Pi rerun passed
+without code or threshold changes
+(`tests/results/upgrade-4.0.0-pi-retry.json`), including build/deploy, three
+nonconstant 320x240 images, changing IMU data, clock pause/resume and reset.
+Keep that pause-command/clock delivery timing sensitivity visible rather
+than treating the initial full run as entirely green. WSL package generation
+passed; native Ubuntu deployment was excluded from this run. An isolated
+negative ABI test also confirmed a 4.0 MEX rejects a 3.17 runtime with an
+explicit header/runtime mismatch before loading XML.
+
+Use a fresh MATLAB process for this ABI upgrade. On Windows, `clear mex`
+does not necessarily unload registered plugin DLLs; restart desktop MATLAB
+before simulating with rebuilt MEX files. Do not mix 3.17 plugins or
+generated executables with the 4.0 runtime.
 
 ## MuJoCo 3.17 Upgrade Notes
 
