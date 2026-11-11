@@ -18,6 +18,8 @@ Entry point:
 ## Tags
 
 - `Core`, `CommandInputs`, `SensorOutputs`, `XmlCache`
+- `Compatibility` (accelerometer gravity, UTF-8 XML/include/mesh paths, XML diagnostics)
+- `Performance` (explicit opt-in; excluded unless `Tags` includes `Performance`)
 - `BrickSdf`
 - `SimControlState` (includes two-camera keyframe/full-state initialization,
   initial pause, reset, repeated runs, and None/Local/Global visualization)
@@ -48,6 +50,35 @@ the newest older-version baseline before committing:
 
     updateExampleBaselines()                       % all examples
     updateExampleBaselines({'mj_gen3_robotiq'})    % re-record one example
+
+## Rendering benchmarks
+
+    addpath('tests/perf')
+    timings = bench_render(Repeats=3)
+    runAllTests('Tags', {'Performance'})
+
+The benchmark uses a clean plant with terminated outputs, then adds parsers
+without image logging. It covers RGB/depth/segmentation combinations,
+320x240, 640x480 and mixed resolutions, slower cameras, and local visualization.
+Initialization and execution timings are separate; compare execution
+milliseconds per physics sample in fresh MATLAB processes on the same
+GPU/driver. The performance tests use a generous desktop regression budget,
+not a real-time guarantee or a substitute for application profiling.
+
+Initial 4.0 baseline on Windows/MATLAB R2025a with the development GTX 580
+(three runs, 10 simulated seconds, 0.1 s physics samples):
+
+| Case | Execution ms/sample |
+|---|---:|
+| No cameras | 0.057 |
+| RGB, two 640x480 cameras, no parsers | 21.97 |
+| RGB + depth + segmentation, two 320x240 cameras, no parsers | 21.05 |
+| All three outputs, 1280x720 + 640x480, no parsers | 37.51 |
+| Same mixed resolutions with all six parsers | 154.69 |
+| Mixed resolutions with parsers, camera interval 1 s | 22.27 |
+
+The full timing table is saved locally as
+`results/render-4.0.0-before.csv`; generated reports are not committed.
 
 `ROS2Linux` and `ROS2PiRuntime` are hardware-gated. They skip when ROS 2 prefs,
 device profiles, or the target hardware are unavailable, but they are expected

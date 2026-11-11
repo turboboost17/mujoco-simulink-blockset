@@ -17,6 +17,8 @@ function results = runAllTests(varargin)
 %   RenderOff   : rendering disabled (performance path)
 %   Examples    : shipped example models against tests/baselines
 %   Gen3        : Kinova Gen3 + Robotiq 2F-85 pick example
+%   Compatibility : runtime-upgrade sensor, XML and UTF-8 path checks
+%   Performance : optional desktop benchmark (only with Tags={'Performance'})
 %   BrickSdf    : parametric brick SDF build/load/smoke coverage
 %   ROS2        : ROS example model update (ROS Toolbox, no ROS 2 host)
 %   ROS2WSL     : codegen targeting ROS2 on WSL
@@ -45,6 +47,7 @@ function results = runAllTests(varargin)
     addpath(thisDir);
     addpath(fullfile(thisDir, 'utils'));
     addpath(fullfile(thisDir, 'fixtures'));
+    addpath(fullfile(thisDir, 'perf'));
     addpath(fullfile(repoRoot, 'blocks'));
     addpath(fullfile(repoRoot, 'examples'));
     addpath(fullfile(repoRoot, 'tools'));
@@ -56,6 +59,9 @@ function results = runAllTests(varargin)
     import matlab.unittest.plugins.DiagnosticsOutputPlugin
 
     suite = TestSuite.fromFolder(thisDir, 'IncludingSubfolders', false);
+    if ~any(strcmp(opts.Tags, 'Performance'))
+        suite = suite.selectIf(~HasTag('Performance'));
+    end
 
     if ~isempty(opts.Tags)
         sel = HasTag(opts.Tags{1});
