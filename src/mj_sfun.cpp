@@ -799,7 +799,8 @@ void renderingThreadFcn()
         for(int camIndex = 0; camIndex<camCount; camIndex++)
         {
             offscreenSize offSize = {0, 0};
-            auto guiStatus = sd.mi[miIndex]->offscreenCam[camIndex]->initInThread(&offSize);
+            MujocoGUI* shared = camIndex == 0 ? nullptr : miTemp->offscreenCam[0].get();
+            auto guiStatus = miTemp->offscreenCam[camIndex]->initInThread(&offSize, false, shared);
             if(guiStatus != NO_ERR)
             {
                 std::lock_guard<std::mutex> renderingInitErrLock(sd.renderingInitErrMutex);

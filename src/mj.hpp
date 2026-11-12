@@ -189,6 +189,10 @@ class MujocoGUI
     void refreshScene(MujocoModelInstance* mdlInstance);
     void addGeomsToScene(MujocoModelInstance* mdlInstance);
     void packCameraImages();
+    offscreenSize cameraSize() const;
+    bool allocateCameraBuffers(size_t pixels);
+    void freeCameraBuffers();
+    MujocoGUI* renderOwner = nullptr;
     unsigned char* rawRGB = nullptr;
     unsigned char* rawSegmentation = nullptr;
     float* rawDepth = nullptr;
@@ -233,7 +237,8 @@ class MujocoGUI
     void addMi(MujocoModelInstance* mdlInstance);
     
     // Run these in a single background thread
-    guiErrCodes initInThread(offscreenSize *offSize = NULL, bool stopAtOffScreenSizeCalc = false);
+    guiErrCodes initInThread(offscreenSize *offSize = NULL, bool stopAtOffScreenSizeCalc = false,
+        MujocoGUI* sharedRenderer = nullptr);
     int loopInThread();
     void releaseInThread();
 

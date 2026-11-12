@@ -37,6 +37,14 @@ Git release tags use `M.m.p.r`: `M.m.p` is the bundled MuJoCo version and
   The local suite passed 90/90, and the final tiled path passed all three
   layout/orientation/projection checks. ROS 2 validation for this layout
   is still pending the final renderer pass.
+- **Shared offscreen rendering**: cameras in each plant now share one
+  hidden GLFW window, one GPU context/framebuffer sized to their largest
+  width/height, and one scene-geometry update per camera tick. Each view
+  updates both its camera and lights, preserving camera-relative headlights.
+  GUI windows retain separate contexts. The 44-case rendering/example/state
+  gate passed without changing image baselines; an independent-pose fixture
+  also passes for perspective and orthographic cameras. Mixed-resolution
+  parsed execution is 42.08 ms/sample (three-run median).
 
 - **MuJoCo 3.12.0 -> 3.17.0 upgrade (2026-10-30)**: Windows, Linux x86_64,
   and Linux aarch64 SDKs are pinned to 3.17.0. All six MEX targets and the

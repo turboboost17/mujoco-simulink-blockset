@@ -595,9 +595,93 @@ guiErrCodes MujocoGUI::init(MujocoModelInstance* mdlInstance, glTarget openglTar
     return NO_ERR;
 }
 
-guiErrCodes MujocoGUI::initInThread(offscreenSize *offSize, bool stopAtOffScreenSizeCalc)
+offscreenSize MujocoGUI::cameraSize() const
+{
+    int width = desiredWidth;
+    int height = desiredHeight;
+    const mjModel* model = sceneAssetModel->get_m();
+    if(width <= 0 || height <= 0)
+    {
+        width = model->cam_resolution[2*camId];
+        height = model->cam_resolution[2*camId+1];
+    }
+    if(width <= 0 || height <= 0)
+    {
+        width = model->vis.global.offwidth;
+        height = model->vis.global.offheight;
+    }
+    if(width <= 0 || height <= 0)
+    {
+        width = 640;
+        height = 480;
+    }
+    return {static_cast<unsigned>(height), static_cast<unsigned>(width)};
+}
+
+bool MujocoGUI::allocateCameraBuffers(size_t pixels)
+{
+    rgb = (unsigned char*) MALLOC(3*pixels, 8);
+    depth = (float*) MALLOC(sizeof(float)*pixels, 8);
+    segmentation = (unsigned char*) MALLOC(3*pixels, 8);
+    rawRGB = (unsigned char*) MALLOC(3*pixels, 8);
+    rawDepth = (float*) MALLOC(sizeof(float)*pixels, 8);
+    rawSegmentation = (unsigned char*) MALLOC(3*pixels, 8);
+    if(!rgb || !depth || !segmentation || !rawRGB || !rawDepth || !rawSegmentation)
+    {
+        freeCameraBuffers();
+        return false;
+    }
+    memset(rgb, 0, 3*pixels);
+    memset(depth, 0, sizeof(float)*pixels);
+    memset(segmentation, 0, 3*pixels);
+    return true;
+}
+
+void MujocoGUI::freeCameraBuffers()
+{
+    FREE(rgb);
+    FREE(depth);
+    FREE(segmentation);
+    FREE(rawRGB);
+    FREE(rawDepth);
+    FREE(rawSegmentation);
+    rgb = nullptr;
+    depth = nullptr;
+    segmentation = nullptr;
+    rawRGB = nullptr;
+    rawDepth = nullptr;
+    rawSegmentation = nullptr;
+}
+
+guiErrCodes MujocoGUI::initInThread(offscreenSize *offSize, bool stopAtOffScreenSizeCalc,
+    MujocoGUI* sharedRenderer)
 {
     std::lock_guard<std::recursive_mutex> glLock (glfwMutex); //opengl is not threadsafe or reentrant. lock until it is safe to unlock
+    renderOwner = sharedRenderer;
+    if(renderOwner)
+    {
+        if(renderOwner->exited)
+        {
+            exited = true;
+            return WINDOW_CREATION_FAILED;
+        }
+        window = renderOwner->window;
+        mjv_defaultCamera(&cam);
+        cam.type = camType;
+        cam.fixedcamid = camId;
+        const auto size = cameraSize();
+        viewport = {0, 0, static_cast<int>(size.width), static_cast<int>(size.height)};
+        if(offSize)
+        {
+            *offSize = size;
+        }
+        if(!allocateCameraBuffers(static_cast<size_t>(size.width)*size.height))
+        {
+            exited = true;
+            return RGBD_BUFFER_ALLOC_FAILED;
+        }
+        return NO_ERR;
+    }
 
     glfwSetErrorCallback(&glfwFailCallback);
     if(glfwInit() == 0) 
@@ -674,66 +758,20 @@ guiErrCodes MujocoGUI::initInThread(offscreenSize *offSize, bool stopAtOffScreen
             return OFFSCREEN_TARGET_NOT_SUPPORTED;
         }
 
-        // Resolve the effective offscreen resolution for this camera.
-        //
-        // MuJoCo 3.7 breaking change: mjr_makeContext no longer auto-sizes the
-        // offscreen framebuffer from m->vis.global.offwidth/offheight, and it
-        // also now honors the per-camera <camera resolution="W H"> MJCF attribute
-        // via m->cam_resolution. The new mjr_resizeOffscreen API must be called
-        // explicitly, otherwise mjr_maxViewport returns 0x0 and buffer sizing
-        // (cami.size[i]) comes out as zero -> downstream Simulink bus creation
-        // fails with "Dimensions must be a positive vector".
-        //
-        // Priority for effective size:
-        //   1. desiredWidth/Height (set from the MEX camWidth/camHeight inputs)
-        //   2. per-camera MJCF resolution (m->cam_resolution, 3.7 native)
-        //   3. MJCF global <visual><global offwidth offheight/> (fallback)
-        //   4. Hard fallback 640x480
-        int effWidth  = desiredWidth;
-        int effHeight = desiredHeight;
-        const mjModel* amdl = sceneAssetModel ? sceneAssetModel->get_m() : nullptr;
-        if ((effWidth <= 0 || effHeight <= 0) && amdl != nullptr)
+        const auto size = cameraSize();
+        unsigned maxWidth = size.width;
+        unsigned maxHeight = size.height;
+        for(const auto& camera : sceneAssetModel->offscreenCam)
         {
-            if (camId >= 0 && camId < amdl->ncam && amdl->cam_resolution != nullptr)
-            {
-                int cw = amdl->cam_resolution[2*camId + 0];
-                int ch = amdl->cam_resolution[2*camId + 1];
-                if (cw > 0 && ch > 0)
-                {
-                    effWidth  = cw;
-                    effHeight = ch;
-                }
-            }
+            const auto other = camera->cameraSize();
+            maxWidth = std::max(maxWidth, other.width);
+            maxHeight = std::max(maxHeight, other.height);
         }
-        if ((effWidth <= 0 || effHeight <= 0) && amdl != nullptr)
-        {
-            if (amdl->vis.global.offwidth > 0 && amdl->vis.global.offheight > 0)
-            {
-                effWidth  = amdl->vis.global.offwidth;
-                effHeight = amdl->vis.global.offheight;
-            }
-        }
-        if (effWidth <= 0 || effHeight <= 0)
-        {
-            effWidth  = 640;
-            effHeight = 480;
-        }
-
-        mjr_resizeOffscreen(effWidth, effHeight, &con);
-
-        // Report the actual framebuffer size (now guaranteed non-zero).
-        viewport = mjr_maxViewport(&con);
-        if (viewport.width <= 0 || viewport.height <= 0)
-        {
-            viewport.width  = effWidth;
-            viewport.height = effHeight;
-        }
-        int W = viewport.width;
-        int H = viewport.height;
+        mjr_resizeOffscreen(maxWidth, maxHeight, &con);
+        viewport = {0, 0, static_cast<int>(size.width), static_cast<int>(size.height)};
         if(offSize)
         {
-            offSize->height = viewport.height;
-            offSize->width  = viewport.width;
+            *offSize = size;
             if(stopAtOffScreenSizeCalc)
             {
                 mjv_freeScene(&scn);
@@ -743,22 +781,8 @@ guiErrCodes MujocoGUI::initInThread(offscreenSize *offSize, bool stopAtOffScreen
             }
         }
 
-        // allocate rgb and depth buffers
-        rgb = (unsigned char*) MALLOC(3*W*H, 8);
-        depth = (float*) MALLOC(sizeof(float)*W*H, 8);
-        segmentation = (unsigned char*) MALLOC(3*W*H, 8);
-        rawRGB = (unsigned char*) MALLOC(3*W*H, 8);
-        rawDepth = (float*) MALLOC(sizeof(float)*W*H, 8);
-        rawSegmentation = (unsigned char*) MALLOC(3*W*H, 8);
-
-        if( !rgb || !depth || !segmentation || !rawRGB || !rawDepth || !rawSegmentation )
+        if(!allocateCameraBuffers(static_cast<size_t>(size.width)*size.height))
         {
-            if(rgb) FREE(rgb);
-            if(depth) FREE(depth);
-            if(segmentation) FREE(segmentation);
-            if(rawRGB) FREE(rawRGB);
-            if(rawDepth) FREE(rawDepth);
-            if(rawSegmentation) FREE(rawSegmentation);
             mjv_freeScene(&scn);
             mjr_freeContext(&con);
             glfwDestroyWindow(window);
@@ -775,8 +799,10 @@ guiErrCodes MujocoGUI::initInThread(offscreenSize *offSize, bool stopAtOffScreen
 
 int MujocoGUI::loopInThread()
 {
-    if(exited == false)
+    if(exited == false && (!renderOwner || !renderOwner->exited))
     {
+        mjrContext& con = renderOwner ? renderOwner->con : this->con;
+        mjvScene& scn = renderOwner ? renderOwner->scn : this->scn;
         {
             std::lock_guard<std::recursive_mutex> glLock (glfwMutex);
             if(glfwWindowShouldClose(window)) 
@@ -787,23 +813,32 @@ int MujocoGUI::loopInThread()
             }
 
             {
-                glfwMakeContextCurrent(window);
-
-                // modelInstancesLock.lock();
-                for(int index=0; index<mdlInstances.size(); index++)
+                if(glfwGetCurrentContext() != window)
                 {
-                    if(index==0) 
-                    {
-                        refreshScene(mdlInstances[index]);
-                    }
-                    else 
-                    {
-                        addGeomsToScene(mdlInstances[index]);
-                    }
-                    // add remaining dynamic geom locations. 
-                    // first model is arbitrarily chosen as the main one.
+                    glfwMakeContextCurrent(window);
                 }
-                // modelInstancesLock.unlock();
+
+                if(renderOwner)
+                {
+                    std::lock_guard<std::mutex> dataLock(sceneAssetModel->dMutex);
+                    mjv_updateCamera(sceneAssetModel->get_m(), sceneAssetModel->get_d(), &cam, &scn);
+                    // Headlights follow each camera even when scene geometry is shared.
+                    mjv_makeLights(sceneAssetModel->get_m(), sceneAssetModel->get_d(), &scn);
+                }
+                else
+                {
+                    for(int index=0; index<mdlInstances.size(); index++)
+                    {
+                        if(index==0)
+                        {
+                            refreshScene(mdlInstances[index]);
+                        }
+                        else
+                        {
+                            addGeomsToScene(mdlInstances[index]);
+                        }
+                    }
+                }
                 
                 if(target == MJ_WINDOW)
                 {
@@ -863,7 +898,10 @@ int MujocoGUI::loopInThread()
                     packCameraImages();
                 }
                 
-                glfwMakeContextCurrent(NULL);
+                if(target == MJ_WINDOW)
+                {
+                    glfwMakeContextCurrent(NULL);
+                }
             }
         }
         return 0;
@@ -937,17 +975,14 @@ void MujocoGUI::releaseInThread()
     if(exited == false)
     {
         std::lock_guard<std::recursive_mutex> glLock (glfwMutex);
-        if(rgb) FREE(rgb);
-        if(depth) FREE(depth);
-        if(segmentation) FREE(segmentation);
-        if(rawRGB) FREE(rawRGB);
-        if(rawDepth) FREE(rawDepth);
-        if(rawSegmentation) FREE(rawSegmentation);
-
-        glfwMakeContextCurrent(window);
-        mjv_freeScene(&scn);
-        mjr_freeContext(&con);
-        glfwDestroyWindow(window); // automatically detaches if current
+        freeCameraBuffers();
+        if(!renderOwner)
+        {
+            glfwMakeContextCurrent(window);
+            mjv_freeScene(&scn);
+            mjr_freeContext(&con);
+            glfwDestroyWindow(window);
+        }
         exited = true;
     }
 }

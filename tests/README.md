@@ -99,8 +99,15 @@ These are in `results/render-4.0.0-native-layout-tiled.csv`. The initial
 baseline and wakeup-only measurements used the former unoptimized `-g`
 MEX configuration. Packing adds CPU work for raw-only consumers, but
 removes the larger parser reformatting cost. Normal builds are optimized;
-use `gmake debug` explicitly when debugging native code. Shared-context
-and readback optimizations are still pending.
+use `gmake debug` explicitly when debugging native code. These measurements
+precede the shared-context step below; readback optimizations remain pending.
+
+The shared-context step passed 44 rendering/example/state checks and the
+independent camera-pose checks. Its full matrix is in
+`results/render-4.0.0-shared-context.csv`: RGB 640x480 is 11.67 ms/sample,
+segmentation-only 640x480 is 10.27, mixed-resolution raw images are 47.96,
+and the parsed mixed-resolution case is 42.08. Each camera refreshes
+headlights as well as its pose; image tolerances and baselines are unchanged.
 
 `ROS2Linux` and `ROS2PiRuntime` are hardware-gated. They skip when ROS 2 prefs,
 device profiles, or the target hardware are unavailable, but they are expected
