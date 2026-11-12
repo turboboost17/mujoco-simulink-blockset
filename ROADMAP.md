@@ -25,6 +25,18 @@ Git release tags use `M.m.p.r`: `M.m.p` is the bundled MuJoCo version and
   execution dropped from 21.97 to 11.84 ms/sample; mixed-resolution images
   with all six parsers dropped from 154.69 to 134.09 ms/sample. Parser
   copies remain the dominant cost. See `tests/README.md` for the matrix.
+- **Native image layout**: worker-side tiled packing produces upright
+  MATLAB column-major RGB/segmentation and metric depth; parsers now only
+  slice and reshape. Perspective/orthographic projection comes from the
+  MJCF camera automatically. This changes raw-port interpretation, not
+  parser outputs or port widths; see README migration instructions.
+  Normal MEX builds now use compiler optimization (`gmake debug` retains
+  the old debugging configuration). With both changes, the parsed
+  mixed-resolution case fell to 48.63 ms/sample, versus 154.69 before
+  optimization. Raw-only consumers now pay the per-frame packing cost.
+  The local suite passed 90/90, and the final tiled path passed all three
+  layout/orientation/projection checks. ROS 2 validation for this layout
+  is still pending the final renderer pass.
 
 - **MuJoCo 3.12.0 -> 3.17.0 upgrade (2026-10-30)**: Windows, Linux x86_64,
   and Linux aarch64 SDKs are pinned to 3.17.0. All six MEX targets and the

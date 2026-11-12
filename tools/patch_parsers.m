@@ -1,5 +1,5 @@
 function patch_parsers(libPath)
-%PATCH_PARSERS Programmatic fix for MuJoCo RGB/Depth Parser staleness.
+%PATCH_PARSERS Refresh parser bindings and install MATLAB-native image layout.
 %
 %   patch_parsers('blocks/mjLib.slx')
 %
@@ -15,6 +15,8 @@ function patch_parsers(libPath)
 %     hash copy-paste) so first-drop auto-detect can bind correctly.
 %   - Removes the Depth Parser's assignin('base','imageRows'/'imageCols',...)
 %     pollution.
+%   - Reduces both parsers to Selector + Reshape. Native code now emits
+%     upright column-major RGB/segmentation and metric depth.
 
     arguments
         libPath (1,:) char = 'blocks/mjLib.slx'
@@ -24,10 +26,22 @@ function patch_parsers(libPath)
     load_system(libPath);
 
     set_param(libName, 'Lock', 'off');
-    cleanup = onCleanup(@() localSaveAndLock(libName, libPath));
+    cleanup = onCleanup(@() set_param(libName, 'Lock', 'on'));
 
     rgb   = [libName '/MuJoCo RGB Parser'];
     depth = [libName '/MuJoCo Depth Parser'];
+    simplifyParser(rgb, 'In1', 'Reshape', '[imageRows,imageCols,3]');
+    simplifyParser(depth, 'data', 'Reshape1', '[imageRows,imageCols]');
+    depthMask = Simulink.Mask.get(depth);
+    projection = depthMask.getParameter('orthographic_enable');
+    projection.Visible = 'off';
+    projection.Enabled = 'off';
+    depthMask.Description = ['Depth is in metres. The render worker uses the ' ...
+        'selected MJCF camera projection automatically; no parser conversion is needed.'];
+    plantConverter = [libName '/MuJoCo Plant/OpenGL Depth conversion'];
+    if getSimulinkBlockHandle(plantConverter) > 0
+        delete_block(plantConverter);
+    end
 
     % ---------- MuJoCo RGB Parser ----------
     setMaskInit(rgb,   "mj_parser_maskinit(gcb, 'rgb');");
@@ -52,16 +66,34 @@ function patch_parsers(libPath)
         set_param(depth, 'MaskValues', mv);
     end
 
-    fprintf('Patched parsers in %s\n', libPath);
+    set_param(libName, 'Creator', 'MuJoCo Simulink Blockset', ...
+        'ModifiedByFormat', 'MuJoCo Simulink Blockset', 'Lock', 'on');
+    save_system(libName, libPath);
+    fprintf('Patched and saved parsers in %s\n', libPath);
 end
 
-function localSaveAndLock(libName, libPath)
-    try
-        set_param(libName, 'Lock', 'on');
-    catch
+function simplifyParser(parser, input, reshape, dimensions)
+    lines = find_system(parser, 'SearchDepth', 1, 'LookUnderMasks', 'all', ...
+        'FollowLinks', 'on', 'FindAll', 'on', 'Type', 'line');
+    lines = lines(arrayfun(@(h) get_param(h, 'LineParent') == -1, lines));
+    for k = 1:numel(lines)
+        delete_line(lines(k));
     end
-    save_system(libName, libPath);
-    fprintf('Saved %s\n', libPath);
+    blocks = find_system(parser, 'SearchDepth', 1, 'LookUnderMasks', 'all', ...
+        'FollowLinks', 'on', 'Type', 'block');
+    keep = {parser, [parser '/' input], [parser '/Selector'], ...
+        [parser '/' reshape], [parser '/Out1']};
+    for k = 1:numel(blocks)
+        if ~ismember(blocks{k}, keep)
+            delete_block(blocks{k});
+        end
+    end
+    set_param([parser '/' reshape], 'OutputDimensionality', 'Customize', ...
+        'OutputDimensions', dimensions);
+    add_line(parser, [input '/1'], 'Selector/1');
+    add_line(parser, 'Selector/1', [reshape '/1']);
+    add_line(parser, [reshape '/1'], 'Out1/1');
+    Simulink.BlockDiagram.arrangeSystem(parser);
 end
 
 function setMaskInit(blk, body)

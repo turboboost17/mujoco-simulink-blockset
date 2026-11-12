@@ -76,7 +76,7 @@ ifeq ($(ARCH), glnxa64)
 BUILD_CMD=$(BUILD_CMD_COMMON) CXXFLAGS="-std=c++17 -fPIC" $(LINKER_OBJ_LINUX) LINKFLAGS="-Wl,--no-undefined" LDFLAGS="\$$LDFLAGS -Wl,-rpath,\\\$$ORIGIN"
 endif
 
-DEBUG_FLAG=-g
+DEBUG_FLAG ?=
 setup:
 	$(MEX_SETUP)
 
@@ -85,4 +85,6 @@ $(TARGET_FILES):
 	$(BUILD_CMD) $(SRC_PATH)/$@.cpp $(DEBUG_FLAG) -output $@
 
 build: $(TARGET_FILES)
+debug: DEBUG_FLAG=-g
+debug: build
 .PHONY: debug build setup $(TARGET_FILES)

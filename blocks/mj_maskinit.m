@@ -130,7 +130,6 @@ end
 %% Depth
 mo.getDialogControl('rgbBusText').Prompt = ['RGB Bus Type: ', rgbBus];
 depthOut1Path = [mjBlk, '/depth'];
-depthConverterPath = [mjBlk, '/OpenGL Depth conversion'];
 depthFieldnames = mj_buselements(depthBus);
 if isempty(depthFieldnames)
     mo.getDialogControl('depthBusText').Prompt = ['Depth Bus Type: ', 'NA'];
@@ -140,10 +139,8 @@ end
 depthOutputOption = strcmp(get_param(mjBlk, 'depthOutOption'), 'on');
 
 if isempty(depthFieldnames) || ~depthOutputOption
-    set_param(depthConverterPath, 'Commented', 'on');
     replacer(mjBlk, 'depth', 'simulink/Sinks/Terminator')
 else
-    set_param(depthConverterPath, 'Commented', 'off');
     outportName = 'depth';
     replacer(mjBlk, 'depth', 'simulink/Sinks/Out1');
     set_param([mjBlk, '/', outportName], "Port", num2str(portIndex));

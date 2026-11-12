@@ -747,12 +747,18 @@ guiErrCodes MujocoGUI::initInThread(offscreenSize *offSize, bool stopAtOffScreen
         rgb = (unsigned char*) MALLOC(3*W*H, 8);
         depth = (float*) MALLOC(sizeof(float)*W*H, 8);
         segmentation = (unsigned char*) MALLOC(3*W*H, 8);
+        rawRGB = (unsigned char*) MALLOC(3*W*H, 8);
+        rawDepth = (float*) MALLOC(sizeof(float)*W*H, 8);
+        rawSegmentation = (unsigned char*) MALLOC(3*W*H, 8);
 
-        if( !rgb || !depth || !segmentation )
+        if( !rgb || !depth || !segmentation || !rawRGB || !rawDepth || !rawSegmentation )
         {
             if(rgb) FREE(rgb);
             if(depth) FREE(depth);
             if(segmentation) FREE(segmentation);
+            if(rawRGB) FREE(rawRGB);
+            if(rawDepth) FREE(rawDepth);
+            if(rawSegmentation) FREE(rawSegmentation);
             mjv_freeScene(&scn);
             mjr_freeContext(&con);
             glfwDestroyWindow(window);
@@ -814,7 +820,7 @@ int MujocoGUI::loopInThread()
                     
                     // Get render flags from owner MujocoModelInstance
                     auto* ownerMi = sceneAssetModel;
-                    bool doRGB   = ownerMi->renderRGB || ownerMi->renderSeg;  // Need RGB render for segmentation too
+                    bool doRGB   = ownerMi->renderRGB;
                     bool doDepth = ownerMi->renderDepth;
                     bool doSeg   = ownerMi->renderSeg;
                     
@@ -822,7 +828,8 @@ int MujocoGUI::loopInThread()
                     if (doRGB || doDepth)
                     {
                         mjr_render(viewport, &scn, &con);
-                        mjr_readPixels(doRGB ? rgb : NULL, doDepth ? depth : NULL, viewport, &con);
+                        mjr_readPixels(doRGB ? rawRGB : NULL,
+                            doDepth ? rawDepth : NULL, viewport, &con);
                     }
                     
                     // Segmentation rendering (only if needed)
@@ -846,13 +853,14 @@ int MujocoGUI::loopInThread()
                         mjr_render(viewport, &scn, &con);
                         
                         // Read pixels (rgb buffer only, no depth)
-                        mjr_readPixels(segmentation, NULL, viewport, &con);
+                        mjr_readPixels(rawSegmentation, NULL, viewport, &con);
                         
                         // Restore original rendering flags
                         for (int i = 0; i < mjNRNDFLAG; i++) {
                             scn.flags[i] = originalFlags[i];
                         }
                     }
+                    packCameraImages();
                 }
                 
                 glfwMakeContextCurrent(NULL);
@@ -866,6 +874,64 @@ int MujocoGUI::loopInThread()
     }
 }
 
+void MujocoGUI::packCameraImages()
+{
+    const mjModel* model = sceneAssetModel->get_m();
+    const double zNear = model->vis.map.znear * model->stat.extent;
+    const double zFar = model->vis.map.zfar * model->stat.extent;
+    const double ratio = 1.0 - zNear / zFar;
+    const bool orthographic = model->cam_projection[camId] == mjPROJ_ORTHOGRAPHIC;
+    const size_t width = viewport.width;
+    const size_t height = viewport.height;
+    const size_t pixels = width * height;
+    const bool rgbOn = sceneAssetModel->renderRGB;
+    const bool depthOn = sceneAssetModel->renderDepth;
+    const bool segOn = sceneAssetModel->renderSeg;
+    const unsigned char* rgbSource = rawRGB;
+    const unsigned char* segSource = rawSegmentation;
+    const float* depthSource = rawDepth;
+    unsigned char* green = rgb + pixels;
+    unsigned char* blue = rgb + 2*pixels;
+    unsigned char* segGreen = segmentation + pixels;
+    unsigned char* segBlue = segmentation + 2*pixels;
+    // Keep both the row-major source and column-major destination cache-local.
+    constexpr size_t tile = 32;
+    for(size_t row = 0; row < height; row += tile)
+    {
+        for(size_t column = 0; column < width; column += tile)
+        {
+            const size_t lastRow = std::min(row + tile, height);
+            const size_t lastColumn = std::min(column + tile, width);
+            for(size_t y = row; y < lastRow; ++y)
+            {
+                size_t source = y * width + column;
+                size_t destination = column * height + height - 1 - y;
+                for(size_t x = column; x < lastColumn; ++x, ++source, destination += height)
+                {
+                    if(depthOn)
+                    {
+                        const double value = depthSource[source];
+                        depth[destination] = static_cast<float>(orthographic ?
+                            zNear + value * (zFar - zNear) : zNear / (1.0 - value * ratio));
+                    }
+                    if(rgbOn)
+                    {
+                        rgb[destination] = rgbSource[3*source];
+                        green[destination] = rgbSource[3*source+1];
+                        blue[destination] = rgbSource[3*source+2];
+                    }
+                    if(segOn)
+                    {
+                        segmentation[destination] = segSource[3*source];
+                        segGreen[destination] = segSource[3*source+1];
+                        segBlue[destination] = segSource[3*source+2];
+                    }
+                }
+            }
+        }
+    }
+}
+
 void MujocoGUI::releaseInThread()
 {
     if(exited == false)
@@ -874,6 +940,9 @@ void MujocoGUI::releaseInThread()
         if(rgb) FREE(rgb);
         if(depth) FREE(depth);
         if(segmentation) FREE(segmentation);
+        if(rawRGB) FREE(rawRGB);
+        if(rawDepth) FREE(rawDepth);
+        if(rawSegmentation) FREE(rawSegmentation);
 
         glfwMakeContextCurrent(window);
         mjv_freeScene(&scn);

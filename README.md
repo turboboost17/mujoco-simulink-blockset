@@ -121,7 +121,25 @@ Inputs can either be a Simulink Bus or a vector.
 
 Sensors are output as a Simulink Bus.
 
-RGB and Depth buffers from cameras are output as vectors. These can be decoded to Simulink image/matrix using the RGB and Depth Parser blocks.  This version supports orthographic depth cameras with accurate depth measurements from inside the Depth Parser blocks.  For orthographic cameras it must be set to orthographic both in MuJoCo and the Depth camera block.
+RGB and Depth buffers from cameras are output as vectors. These can be decoded to Simulink image/matrix using the RGB and Depth Parser blocks.  This version supports orthographic depth cameras with accurate depth measurements from inside the Depth Parser blocks.  Depth is linearized to metres in the render worker using the selected MJCF
+camera's perspective or orthographic projection automatically.
+
+### Camera layout migration
+
+The raw Plant camera ports now pack each camera in upright MATLAB
+column-major order: `image(:)` for RGB/segmentation (`H`-by-`W`-by-`3`,
+`uint8`) and metric depth (`H`-by-`W`, `single`). Camera order, offsets and
+port widths are unchanged. The library parsers only select the camera
+slice and reshape it; their output shapes and orientation are unchanged.
+
+Rebuild the MEX files and update the library together. Custom raw-port
+consumers must remove the old RGB interleaving permutation, vertical flip
+and OpenGL depth conversion. The old Depth Parser projection checkbox is
+retained hidden for saved-model compatibility and is no longer used.
+
+Normal `build`/`gmake build` uses optimized MEX compilation. For native
+debugging, run `gmake debug` from `tools/`; debug builds can materially slow
+pixel packing and should not be used for throughput comparisons.
 
 ![Wrist camera of mj_gen3_robotiq above the cube: RGB, depth and segmentation images side by side](images/camera_modes.png)
 

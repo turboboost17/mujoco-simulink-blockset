@@ -188,6 +188,10 @@ class MujocoGUI
     // adding content to a scene based on current simulation state
     void refreshScene(MujocoModelInstance* mdlInstance);
     void addGeomsToScene(MujocoModelInstance* mdlInstance);
+    void packCameraImages();
+    unsigned char* rawRGB = nullptr;
+    unsigned char* rawSegmentation = nullptr;
+    float* rawDepth = nullptr;
     
     public:
     GLFWwindow *window; // exposed for window callback management

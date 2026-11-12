@@ -1,3 +1,5 @@
+% Parser outputs are already upright MATLAB H-by-W-by-C images.
+% Do not flip, permute, or linearize depth again.
 % v0 = VideoWriter('perspective.mp4','MPEG-4');
 % % Open the file for writing.
 % vid = out.vid1;
@@ -5,7 +7,7 @@
 % % Create an array containing data from the sample still image, peppers.png. Write the image in A to the video file.
 % 
 % for k = 1:size(vid,4)
-%    y = flipud(vid(:,:,:,k));
+%    y = vid(:,:,:,k);
 %    frame = y;%rot90(y, 2);
 %    writeVideo(v0,frame);
 % end
@@ -19,7 +21,7 @@
 % % Create an array containing data from the sample still image, peppers.png. Write the image in A to the video file.
 % 
 % for k = 1:size(vid,4)
-%    y = flipud(vid(:,:,:,k));
+%    y = vid(:,:,:,k);
 %    frame = y;%rot90(y, 2);
 %    writeVideo(v0,frame);
 % end
@@ -33,7 +35,7 @@
 % % Create an array containing data from the sample still image, peppers.png. Write the image in A to the video file.
 % 
 % for k = 1:size(vid,4)
-%    y = flipud(vid(:,:,:,k));
+%    y = vid(:,:,:,k);
 %    frame = y;%rot90(y, 2);
 %    writeVideo(v0,frame);
 % end
@@ -46,7 +48,7 @@ v0 = VideoWriter('depth.mp4','MPEG-4');
 % Open the file for writing.
 v0.FrameRate = 10; % Set to desired frames per second
 % Open the file for writing.
-vid = flipud(out.depthData(:,:,:,:));
+vid = out.depthData(:,:,:,:);
 
 open(v0)
 % Create an array containing data from the sample still image, peppers.png. Write the image in A to the video file.

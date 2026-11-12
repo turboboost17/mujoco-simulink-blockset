@@ -10,6 +10,7 @@ function results = runAllTests(varargin)
 %   Core        : command inputs / sensor outputs (no rendering)
 %   XmlCache    : mask-initialization caching (mj_xmlcache)
 %   Rendering   : any test using the MuJoCo offscreen render path
+%   ImageLayout : native packing, orientation and metric depth through parsers
 %   RGB         : rgb-rendering-only tests
 %   Depth       : depth-rendering-only tests
 %   Seg         : segmentation-rendering-only tests

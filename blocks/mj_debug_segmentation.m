@@ -16,24 +16,10 @@ function mj_debug_segmentation(segmentationData, width, height)
 
 % Check if data length matches expected size
 expectedLength = width * height * 3;
-if length(segmentationData) ~= 921600
-    warning('Data length (%d) does not match expected size for %dx%d image (%d)', ...
-        length(segmentationData), width, height, expectedLength);
-end
-
-% Reshape the segmentation data into an image
-% MuJoCo stores image in interleaved RGB format where pixels are in row-major order
-% We need to reshape to height x width x 3
-try
-    % First reshape to width*height x 3 (each row is a pixel, each column is R,G,B)
-    pixelData = reshape(segmentationData, [3, 640, 480]);
-    
-    % Then reshape to height x width x 3
-    segImage = permute(pixelData, [3,2,1]);
-catch e
-    error('Failed to reshape data: %s\nCheck image dimensions. Data length: %d, Expected: %d', ...
-        e.message, length(segmentationData), expectedLength);
-end
+assert(numel(segmentationData) == expectedLength, 'mj_debug_segmentation:size', ...
+    'Data length (%d) does not match a %dx%d image (%d).', ...
+    numel(segmentationData), width, height, expectedLength);
+segImage = reshape(segmentationData, [height, width, 3]);
 
 % Display the raw segmentation data
 figure('Name', 'Segmentation Debug', 'NumberTitle', 'off');

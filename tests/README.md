@@ -24,6 +24,8 @@ Entry point:
 - `SimControlState` (includes two-camera keyframe/full-state initialization,
   initial pause, reset, repeated runs, and None/Local/Global visualization)
 - `Rendering`, `RenderOff`, `RGB`, `Depth`, `Seg`, `Combo`
+- `ImageLayout` (packed raw slices versus parser outputs, upright markers,
+  mixed resolutions, and perspective/orthographic metric depth)
 - `Examples`, `Gen3` (the Kinova Gen3 + Robotiq 2F-85 pick example), `ROS2`
   (needs ROS Toolbox but no ROS 2 host)
 - `ROS2WSL`, `ROS2Linux`, `ROS2Runtime`, `ROS2PiRuntime`
@@ -81,7 +83,24 @@ physics samples):
 The full timing table is saved locally as
 `results/render-4.0.0-before.csv` and `results/render-4.0.0-wakeup.csv`;
 generated reports are not committed. These results only cover render
-wakeups; parser/layout and shared-context optimizations are still pending.
+wakeups.
+
+After native image packing and optimized MEX compilation, the targeted
+three-run measurements are:
+
+| Case | Native layout + optimized build ms/sample |
+|---|---:|
+| RGB, two 640x480 cameras, no parsers | 14.84 |
+| All three outputs, two 320x240 cameras, no parsers | 16.04 |
+| All three outputs, 1280x720 + 640x480, no parsers | 49.35 |
+| Same mixed resolutions with all six parsers | 48.63 |
+
+These are in `results/render-4.0.0-native-layout-tiled.csv`. The initial
+baseline and wakeup-only measurements used the former unoptimized `-g`
+MEX configuration. Packing adds CPU work for raw-only consumers, but
+removes the larger parser reformatting cost. Normal builds are optimized;
+use `gmake debug` explicitly when debugging native code. Shared-context
+and readback optimizations are still pending.
 
 `ROS2Linux` and `ROS2PiRuntime` are hardware-gated. They skip when ROS 2 prefs,
 device profiles, or the target hardware are unavailable, but they are expected

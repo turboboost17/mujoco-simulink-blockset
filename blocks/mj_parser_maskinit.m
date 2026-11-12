@@ -5,6 +5,8 @@ function mj_parser_maskinit(blk, kind)
 % MuJoCo Depth Parser library blocks (and from their dropdown
 % callbacks) to keep the Selector / Reshape dimensions in sync with
 % whatever camera bus the upstream MuJoCo Plant has produced.
+% Raw slices already contain upright column-major pixels and metric depth;
+% the parser only needs Selector and Reshape blocks.
 %
 %   mj_parser_maskinit(blk, 'rgb')
 %   mj_parser_maskinit(blk, 'depth')
