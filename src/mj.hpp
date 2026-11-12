@@ -125,11 +125,12 @@ public:
 
 
     // Camera timing
-    double lastRenderTime = 0;
+    std::atomic<double> lastRenderTime = 0;
     double cameraRenderInterval = 0.020;
     std::atomic<bool> isCameraDataNew = false;
     binarySemp cameraSync; // semp for syncing main thread and render camera thread
     std::atomic<bool> shouldCameraRenderNow = false;
+    std::mutex cameraFrameMutex;
 
     // Conditional rendering flags (set from S-Function parameters)
     bool renderRGB = true;

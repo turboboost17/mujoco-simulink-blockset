@@ -16,6 +16,15 @@ Git release tags use `M.m.p.r`: `M.m.p` is the bundled MuJoCo version and
   and aarch64 SDKs are SHA-256 verified; all six MEX targets and the brick
   plugin are rebuilt. See the 4.0 upgrade notes for local/WSL/Pi evidence,
   numeric drift and the desktop restart requirement.
+- **Event-driven rendering (2026-11-11)**: a condition variable replaces
+  the 1 ms polling sleep; camera requests and termination wake the render
+  worker immediately, while GUI refresh uses timed waits. Frame publication
+  and copying share a mutex; generated code uses a try-lock to retain
+  nonblocking camera reads. Rendering initialization failures now raise an
+  explicit simulation error. On the development GPU, two-camera 640x480 RGB
+  execution dropped from 21.97 to 11.84 ms/sample; mixed-resolution images
+  with all six parsers dropped from 154.69 to 134.09 ms/sample. Parser
+  copies remain the dominant cost. See `tests/README.md` for the matrix.
 
 - **MuJoCo 3.12.0 -> 3.17.0 upgrade (2026-10-30)**: Windows, Linux x86_64,
   and Linux aarch64 SDKs are pinned to 3.17.0. All six MEX targets and the

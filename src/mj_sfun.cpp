@@ -127,6 +127,8 @@ class _StaticData
     std::thread renderingThread;
     std::atomic<bool> renderingThreadStarted = false;
     std::atomic<bool> signalThreadExit = false;
+    std::mutex renderWakeMutex;
+    std::condition_variable renderWake;
 
     // Window management
     bool leftButton = false;
@@ -151,6 +153,19 @@ class _StaticData
     }
 } sd;
 std::mutex sdMutex; // use it only when deleting the whole static data
+
+void wakeRenderer()
+{
+    std::lock_guard<std::mutex> lock(sd.renderWakeMutex);
+    sd.renderWake.notify_one();
+}
+
+bool cameraRequestPending()
+{
+    return std::any_of(sd.mi.begin(), sd.mi.end(), [](const auto& mi) {
+        return mi->shouldCameraRenderNow.load();
+    });
+}
 
 std::atomic<unsigned long> activeSimulinkBlocksCount{0};
 
@@ -854,15 +869,26 @@ void renderingThreadFcn()
 
             if(miTemp->shouldCameraRenderNow == true)
             {
+#ifdef MATLAB_MEX_FILE
+                std::unique_lock<std::mutex> frameLock(miTemp->cameraFrameMutex);
+#else
+                std::unique_lock<std::mutex> frameLock(miTemp->cameraFrameMutex, std::try_to_lock);
+                if(!frameLock.owns_lock())
+                {
+                    return;
+                }
+#endif
                 // if rendering is already done and not consumed, dont do again
-                for(int camIndex = 0; camIndex<miTemp->offscreenCam.size(); camIndex++)
+                bool rendered = true;
+                for(int camIndex=0; camIndex<miTemp->offscreenCam.size(); camIndex++)
                 {
                     auto status = miTemp->offscreenCam[camIndex]->loopInThread();
-                    if(status == 0)
-                    {
-                        miTemp->lastRenderTime = miTemp->get_d()->time;
-                        miTemp->isCameraDataNew = true; // Used to indicate that a new data is available for copying into blk output
-                    }
+                    rendered = rendered && (status == 0);
+                }
+                if(rendered)
+                {
+                    miTemp->lastRenderTime = miTemp->getTime();
+                    miTemp->isCameraDataNew = true;
                 }
                 miTemp->shouldCameraRenderNow = false;
                 miTemp->cameraSync.release();
@@ -872,7 +898,28 @@ void renderingThreadFcn()
         }
         // If there is nothing to render, donot keep spinning while loop
         if(sd.signalThreadExit == true) break;
-        if(!didRenderWork) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if(!didRenderWork)
+        {
+            auto deadline = std::chrono::steady_clock::time_point::max();
+            for(const auto& gui : sd.mg)
+            {
+                if(!gui->exited)
+                {
+                    deadline = std::min(deadline,
+                        gui->lastRenderClockTime + gui->renderInterval);
+                }
+            }
+            std::unique_lock<std::mutex> lock(sd.renderWakeMutex);
+            auto ready = [] { return sd.signalThreadExit.load() || cameraRequestPending(); };
+            if(deadline == std::chrono::steady_clock::time_point::max())
+            {
+                sd.renderWake.wait(lock, ready);
+            }
+            else
+            {
+                sd.renderWake.wait_until(lock, deadline, ready);
+            }
+        }
     }
 
     // Release visualization resources
@@ -988,13 +1035,13 @@ static void mdlOutputs(SimStruct *S, int_T tid)
     // Render camera based on the current states. mdlupdate will be called after mdloutputs and update moves the time tk to tk+1
     if(miTemp->offscreenCam.size() != 0)
     {
-        double elapsedTimeSinceRender = miTemp->get_d()->time - miTemp->lastRenderTime;
+        double elapsedTimeSinceRender = miTemp->getTime() - miTemp->lastRenderTime.load();
         if( elapsedTimeSinceRender > (miTemp->cameraRenderInterval-0.00001) )
         {
             // maintain camera and physics in sync at required camera sample time
-            if(miTemp->shouldCameraRenderNow == false)
+            if(!miTemp->shouldCameraRenderNow.exchange(true))
             {
-                miTemp->shouldCameraRenderNow = true;
+                wakeRenderer();
             }
 #ifdef MATLAB_MEX_FILE
             if (!miTemp->cameraSync.try_acquire_for(std::chrono::seconds(30)))
@@ -1008,11 +1055,21 @@ static void mdlOutputs(SimStruct *S, int_T tid)
         }
     }
 
+    {
+        std::lock_guard<std::mutex> lock(sd.renderingInitErrMutex);
+        if(sd.renderingInitErr != NO_ERR)
+        {
+            ssSetLocalErrorStatus(S, "MuJoCo rendering initialization failed. Check OpenGL support and camera settings.");
+            return;
+        }
+    }
+
     // Copy camera to output
     uint8_T *rgbOut = (uint8_T *) ssGetOutputPortSignal(S, RGB_PORT_INDEX);
     real32_T *depthOut = (real32_T *) ssGetOutputPortSignal(S, DEPTH_PORT_INDEX);
     uint8_T *segOut = (uint8_T *) ssGetOutputPortSignal(S, SEGMENTATION_PORT_INDEX);
-    if(miTemp->isCameraDataNew)
+    std::lock_guard<std::mutex> frameLock(miTemp->cameraFrameMutex);
+    if(miTemp->isCameraDataNew.exchange(false))
     {
         //avoid unnecessary memcpy. copy only when there is new data. Rest of the time steps, old data will be output
         // Pass buffer sizes to prevent overflow if custom resolution exceeds allocated buffer
@@ -1022,13 +1079,13 @@ static void mdlOutputs(SimStruct *S, int_T tid)
         miTemp->getCameraRGB((uint8_t *) rgbOut, rgbBufSize);
         miTemp->getCameraDepth((float *) depthOut, depthBufSize);
         miTemp->getCameraSegmentation((uint8_t *) segOut, segBufSize);
-        miTemp->isCameraDataNew = false;
     }
 }
 
 static void mdlTerminate(SimStruct *S)
 {
     sd.signalThreadExit = true;
+    wakeRenderer();
     if(sd.renderingThread.joinable()) sd.renderingThread.join();
 
     std::lock_guard<std::mutex> lockSD (sdMutex);

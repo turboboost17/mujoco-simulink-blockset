@@ -65,20 +65,23 @@ milliseconds per physics sample in fresh MATLAB processes on the same
 GPU/driver. The performance tests use a generous desktop regression budget,
 not a real-time guarantee or a substitute for application profiling.
 
-Initial 4.0 baseline on Windows/MATLAB R2025a with the development GTX 580
-(three runs, 10 simulated seconds, 0.1 s physics samples):
+Initial 4.0 baseline and event-driven wakeup results on Windows/MATLAB R2025a
+with the development GTX 580 (three runs, 10 simulated seconds, 0.1 s
+physics samples):
 
-| Case | Execution ms/sample |
-|---|---:|
-| No cameras | 0.057 |
-| RGB, two 640x480 cameras, no parsers | 21.97 |
-| RGB + depth + segmentation, two 320x240 cameras, no parsers | 21.05 |
-| All three outputs, 1280x720 + 640x480, no parsers | 37.51 |
-| Same mixed resolutions with all six parsers | 154.69 |
-| Mixed resolutions with parsers, camera interval 1 s | 22.27 |
+| Case | Baseline ms/sample | Event-driven ms/sample |
+|---|---:|---:|
+| No cameras | 0.057 | 0.059 |
+| RGB, two 640x480 cameras, no parsers | 21.97 | 11.84 |
+| RGB + depth + segmentation, two 320x240 cameras, no parsers | 21.05 | 13.56 |
+| All three outputs, 1280x720 + 640x480, no parsers | 37.51 | 32.13 |
+| Same mixed resolutions with all six parsers | 154.69 | 134.09 |
+| Mixed resolutions with parsers, camera interval 1 s | 22.27 | 20.63 |
 
 The full timing table is saved locally as
-`results/render-4.0.0-before.csv`; generated reports are not committed.
+`results/render-4.0.0-before.csv` and `results/render-4.0.0-wakeup.csv`;
+generated reports are not committed. These results only cover render
+wakeups; parser/layout and shared-context optimizations are still pending.
 
 `ROS2Linux` and `ROS2PiRuntime` are hardware-gated. They skip when ROS 2 prefs,
 device profiles, or the target hardware are unavailable, but they are expected
