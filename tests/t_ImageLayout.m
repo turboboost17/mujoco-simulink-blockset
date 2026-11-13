@@ -91,6 +91,30 @@ classdef t_ImageLayout < matlab.unittest.TestCase
             message = optionError(model, plant, InvalidSamples);
             testCase.verifySubstring(message, 'offscreenSamples');
         end
+
+        function automaticAndDirectReadbackMatch(testCase, Projection)
+            folder = testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture).Folder;
+            xml = fullfile(folder, 'readback.xml');
+            writeScene(xml, Projection);
+            [model, plant] = testCase.makeModel(xml);
+            set_param(plant, 'camWidth', '[73 95]', 'camHeight', '[49 63]');
+            [~, ~, bus] = mj_initbus(xml, [73 95], [49 63]);
+            [cameras, ~] = mj_buselements(bus);
+            addImageLogs(model, plant, cameras);
+            set_param(plant, 'readbackMode', 'Auto');
+            automatic = sim(model, 'StopTime', '0.01');
+            set_param(plant, 'readbackMode', 'Direct');
+            direct = sim(model, 'StopTime', '0.01');
+            testCase.verifySize(automatic.rgb1, [49 73 3]);
+            testCase.verifySize(automatic.rgb2, [63 95 3]);
+            testCase.verifyEqual(automatic.rgb1, direct.rgb1);
+            testCase.verifyEqual(automatic.rgb2, direct.rgb2);
+            testCase.verifyEqual(automatic.seg1, direct.seg1);
+            testCase.verifyEqual(automatic.seg2, direct.seg2);
+            testCase.verifyEqual(automatic.depth1, direct.depth1, 'AbsTol', single(1e-6));
+            testCase.verifyEqual(automatic.depth2, direct.depth2, 'AbsTol', single(1e-6));
+        end
     end
 
     methods (Access = private)

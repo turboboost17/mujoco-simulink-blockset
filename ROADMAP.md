@@ -64,6 +64,18 @@ Git release tags use `M.m.p.r`: `M.m.p` is the bundled MuJoCo version and
   S-function sample times: the roughly 1.2% parser increment does not
   justify the extra state/update scheduling complexity. Re-evaluate if a
   later workload shows a meaningful downstream bottleneck.
+- **Optional PBO readback**: `readbackMode='Auto'` queues BGRA/depth/ID
+  transfers before mapping camera buffers and falls back explicitly when
+  OpenGL entry points or allocation are unavailable. Direct readback keeps
+  its original packing timing and remains the default: paired tests on the
+  development GPU found effectively equal performance (mixed parsed:
+  Auto 48.03, Direct 48.01 ms/sample). No universal PBO speedup is claimed.
+  All 47 rendering/example/state checks, nine focused layout checks and the
+  native missing-entry-point check pass. WSL archive/header staging passes
+  in a fresh isolated run; combining it with the camera suite once produced
+  a Write Image parsing/cache failure, so keep codegen verification isolated.
+  Native build failures now stop `build` immediately instead of continuing
+  with missing MEX files.
 
 - **MuJoCo 3.12.0 -> 3.17.0 upgrade (2026-10-30)**: Windows, Linux x86_64,
   and Linux aarch64 SDKs are pinned to 3.17.0. All six MEX targets and the

@@ -4,9 +4,10 @@
 fileList = {
     'blocks', {'*.xml', '*.m', '*.mex*', '*.pdb', '*.slx'}
     'examples', {'*.slx', '*.xml', '*.m', 'gen3_robotiq_2f85'}
+    'images', {'*.png', '*.gif', '*.mp4'}
     'plugins', {'brick_sdf'}
     'src', {'*'}
-    'tests', {'*.m', 'README.md', 'baselines', 'fixtures', 'utils'}
+    'tests', {'*.m', 'README.md', 'baselines', 'fixtures', 'utils', 'perf', 'native'}
     'tools', {'*.m', '*.js', '*.mk', '*.json', 'Makefile'}
     '.', {'*.m', '*.txt', '*.md'}
     };

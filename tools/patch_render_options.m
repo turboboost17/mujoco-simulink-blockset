@@ -15,11 +15,22 @@ if ~any(strcmp({mask.Parameters.Name}, 'offscreenSamples'))
         'Value', '-1', 'Evaluate', 'on', 'Tunable', 'off', ...
         'Container', mask.getParameter('camWidth').Container);
 end
+if ~any(strcmp({mask.Parameters.Name}, 'readbackMode'))
+    mask.addParameter('Name', 'readbackMode', 'Type', 'popup', ...
+        'Prompt', 'Pixel readback method', 'TypeOptions', {'Auto','Direct'}, ...
+        'Value', 'Direct', 'Evaluate', 'off', 'Tunable', 'off', ...
+        'Container', mask.getParameter('camWidth').Container);
+end
+mask.getParameter('readbackMode').Value = 'Direct';
 sfun = [plant '/S-Function'];
 parameters = get_param(sfun, 'Parameters');
 if isempty(regexp(parameters, '\<offscreenSamples\>', 'once'))
-    set_param(sfun, 'Parameters', [parameters ',offscreenSamples']);
+    parameters = [parameters ',offscreenSamples'];
 end
+if isempty(regexp(parameters, '\<readbackMode\>', 'once'))
+    parameters = [parameters ',readbackMode'];
+end
+set_param(sfun, 'Parameters', parameters);
 set_param(library, 'Creator', 'MuJoCo Simulink Blockset', ...
     'ModifiedByFormat', 'MuJoCo Simulink Blockset', 'Lock', 'on');
 save_system(library, libPath);

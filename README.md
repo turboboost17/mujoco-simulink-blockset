@@ -131,6 +131,17 @@ segmentation edge colours into invalid object IDs. Positive requests are
 subject to the GPU's supported sample count. This option does not change
 the GUI's MSAA setting or the physics model.
 
+**Pixel readback method** uses PBO transfers at `Auto` when the OpenGL
+entry points and buffer allocation are supported; otherwise it reports the
+fallback and uses MuJoCo's `mjr_readPixels`. `Direct` forces the latter for
+driver troubleshooting and performance comparisons. PBO reads are queued
+for all cameras before mapping/packing, so CPU conversion can overlap the
+remaining GPU transfers. Readback failures raise an explicit simulation
+error rather than publishing invalid frames. Both methods keep the same
+image layout and depth units. `Direct` remains the default: paired tests
+on the development GPU found no meaningful PBO speedup. Benchmark `Auto`
+on your GPU before selecting it.
+
 ### Camera layout migration
 
 The raw Plant camera ports now pack each camera in upright MATLAB

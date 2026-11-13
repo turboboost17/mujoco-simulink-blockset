@@ -26,7 +26,8 @@ Entry point:
 - `Rendering`, `RenderOff`, `RGB`, `Depth`, `Seg`, `Combo`
 - `ImageLayout` (packed raw slices versus parser outputs, upright markers,
   mixed resolutions, perspective/orthographic metric depth, MSAA-off
-  segmentation IDs and invalid MSAA parameter rejection)
+  segmentation IDs, invalid MSAA parameter rejection, and Auto/Direct
+  readback equivalence at odd camera resolutions)
 - `Examples`, `Gen3` (the Kinova Gen3 + Robotiq 2F-85 pick example), `ROS2`
   (needs ROS Toolbox but no ROS 2 host)
 - `ROS2WSL`, `ROS2Linux`, `ROS2Runtime`, `ROS2PiRuntime`
@@ -81,6 +82,22 @@ increment does not justify changing native S-function scheduling: the
 Plant's existing Rate Transition blocks already run image consumers at
 `cameraSampleTime`. These are average throughput numbers, not per-step
 latency bounds.
+
+The native `native/test_pixel_readback.cpp` capability check verifies that
+missing OpenGL entry points select the Direct fallback without requiring a
+graphics context. Compile it with the same C++17, MuJoCo and GLFW include/
+library configuration as the blockset. `ImageLayout` then exercises both
+readback paths through real cameras, including depth inversion and BGRA
+channel packing. The package includes the benchmark/native-test folders
+and README media alongside the source header.
+
+Compare readback methods with `bench_render(ReadbackMode="Auto")` and
+`bench_render(ReadbackMode="Direct")`. Paired development-GPU results were
+11.14/11.03 ms/sample for RGB 640x480, 17.58/17.43 for depth, and
+48.03/48.01 for the parsed mixed-resolution case (Auto/Direct,
+`results/readback-comparison-final.csv`). Differences are within run-to-run
+variation, so Direct remains the default. Run WSL code-generation checks
+in a fresh MATLAB process to avoid state/cache contamination from camera tests.
 
 Initial 4.0 baseline and event-driven wakeup results on Windows/MATLAB R2025a
 with the development GTX 580 (three runs, 10 simulated seconds, 0.1 s

@@ -55,6 +55,7 @@ typedef enum {
     KEY_STATE_LENGTH_INDEX,       // mj_stateSize(KEYFRAME_STATE_SIG)
     FULL_STATE_LENGTH_INDEX,      // mj_stateSize(mjSTATE_INTEGRATION)
     OFFSCREEN_SAMPLES_INDEX,      // -1 uses MJCF, 0 disables offscreen MSAA
+    READBACK_MODE_INDEX,          // Auto PBO or Direct mjr_readPixels
     PARAM_COUNT
 } paramIdx;
 
@@ -533,6 +534,12 @@ static void mdlStart(SimStruct *S)
         ssSetLocalErrorStatus(S, "Offscreen MSAA samples must be an integer >= -1 (-1 uses the MJCF default).");
         return;
     }
+    const std::string readbackMode = getUtf8Param(S, READBACK_MODE_INDEX);
+    if(readbackMode != "Auto" && readbackMode != "Direct")
+    {
+        ssSetLocalErrorStatus(S, "Pixel readback mode must be Auto or Direct.");
+        return;
+    }
     /* 
         create a unique pointer to instance and assign to mi.
         Had to be done since the instance cannot be movied/copied to another address due to mutex.
@@ -546,6 +553,7 @@ static void mdlStart(SimStruct *S)
         // mi will not be reduced or reordered, so mutex can be unlocked.
     sd.miInitMutex.unlock(); 
     sd.mi[miIndex]->offscreenSamples = static_cast<int>(samples);
+    sd.mi[miIndex]->usePbo = readbackMode == "Auto";
 
     // Decide camera path upfront. On headless targets (Pi/remote ROS2),
     // disabling all image outputs should avoid any offscreen GL init work.
@@ -887,8 +895,21 @@ void renderingThreadFcn()
                 }
                 if(rendered)
                 {
+                    for(const auto& camera : miTemp->offscreenCam)
+                    {
+                        rendered = (camera->finishCameraImages() == 0) && rendered;
+                    }
+                }
+                if(rendered)
+                {
                     miTemp->lastRenderTime = miTemp->getTime();
                     miTemp->isCameraDataNew = true;
+                }
+                else
+                {
+                    miTemp->isCameraDataNew = false;
+                    std::lock_guard<std::mutex> errorLock(sd.renderingInitErrMutex);
+                    sd.renderingInitErr = PIXEL_READBACK_FAILED;
                 }
                 miTemp->shouldCameraRenderNow = false;
                 miTemp->cameraSync.release();
@@ -955,7 +976,7 @@ void renderingThreadFcn()
     // Release offscreen buffers
     for(int miIndex=0; miIndex<sd.mi.size(); miIndex++)
     {
-        for(int camIndex = 0; camIndex<sd.mi[miIndex]->offscreenCam.size(); camIndex++)
+        for(int camIndex = static_cast<int>(sd.mi[miIndex]->offscreenCam.size())-1; camIndex>=0; --camIndex)
         {
             sd.mi[miIndex]->offscreenCam[camIndex]->releaseInThread();
         }
@@ -1083,7 +1104,9 @@ static void mdlOutputs(SimStruct *S, int_T tid)
         std::lock_guard<std::mutex> lock(sd.renderingInitErrMutex);
         if(sd.renderingInitErr != NO_ERR)
         {
-            ssSetLocalErrorStatus(S, "MuJoCo rendering initialization failed. Check OpenGL support and camera settings.");
+            ssSetLocalErrorStatus(S, sd.renderingInitErr == PIXEL_READBACK_FAILED ?
+                "MuJoCo pixel readback failed. Select Direct readback and check the renderer diagnostic." :
+                "MuJoCo rendering initialization failed. Check OpenGL support and camera settings.");
             return;
         }
     }
@@ -1119,7 +1142,7 @@ static void mdlTerminate(SimStruct *S)
         sd.renderingInitErrMutex.lock();
         if (sd.renderingInitErr != NO_ERR)
         {
-            std::string err = "Rendering has failed in initInThread(). Error code is ";
+            std::string err = "MuJoCo rendering failed. Error code is ";
             err += std::to_string(static_cast<int>(sd.renderingInitErr)) + "\n";
             ssWarning(S, err.c_str());
         }

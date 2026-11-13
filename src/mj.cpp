@@ -623,9 +623,9 @@ bool MujocoGUI::allocateCameraBuffers(size_t pixels)
     rgb = (unsigned char*) MALLOC(3*pixels, 8);
     depth = (float*) MALLOC(sizeof(float)*pixels, 8);
     segmentation = (unsigned char*) MALLOC(3*pixels, 8);
-    rawRGB = (unsigned char*) MALLOC(3*pixels, 8);
+    rawRGB = (unsigned char*) MALLOC(4*pixels, 8);
     rawDepth = (float*) MALLOC(sizeof(float)*pixels, 8);
-    rawSegmentation = (unsigned char*) MALLOC(3*pixels, 8);
+    rawSegmentation = (unsigned char*) MALLOC(4*pixels, 8);
     if(!rgb || !depth || !segmentation || !rawRGB || !rawDepth || !rawSegmentation)
     {
         freeCameraBuffers();
@@ -651,6 +651,20 @@ void MujocoGUI::freeCameraBuffers()
     rawRGB = nullptr;
     rawDepth = nullptr;
     rawSegmentation = nullptr;
+}
+
+void MujocoGUI::initReadback()
+{
+    if(sceneAssetModel->usePbo)
+    {
+        const mjrContext& context = renderOwner ? renderOwner->con : con;
+        if(!readback.init(viewport.width, viewport.height, sceneAssetModel->renderRGB,
+            sceneAssetModel->renderDepth, sceneAssetModel->renderSeg, context.offSamples != 0))
+        {
+            std::cerr << "[MuJoCo rendering] " << readback.error()
+                << "; using Direct pixel readback." << std::endl;
+        }
+    }
 }
 
 guiErrCodes MujocoGUI::initInThread(offscreenSize *offSize, bool stopAtOffScreenSizeCalc,
@@ -680,6 +694,8 @@ guiErrCodes MujocoGUI::initInThread(offscreenSize *offSize, bool stopAtOffScreen
             exited = true;
             return RGBD_BUFFER_ALLOC_FAILED;
         }
+        glfwMakeContextCurrent(window);
+        initReadback();
         return NO_ERR;
     }
 
@@ -803,6 +819,7 @@ guiErrCodes MujocoGUI::initInThread(offscreenSize *offSize, bool stopAtOffScreen
             exited = true;
             return RGBD_BUFFER_ALLOC_FAILED;
         }
+        initReadback();
 
     }
 
@@ -871,13 +888,21 @@ int MujocoGUI::loopInThread()
                     bool doRGB   = ownerMi->renderRGB;
                     bool doDepth = ownerMi->renderDepth;
                     bool doSeg   = ownerMi->renderSeg;
+                    bool readOk = true;
                     
                     // Standard RGB and depth rendering (only if needed)
                     if (doRGB || doDepth)
                     {
                         mjr_render(viewport, &scn, &con);
-                        mjr_readPixels(doRGB ? rawRGB : NULL,
-                            doDepth ? rawDepth : NULL, viewport, &con);
+                        if(readback.available())
+                        {
+                            readOk = readback.enqueue(con, viewport, false);
+                        }
+                        else
+                        {
+                            mjr_readPixels(doRGB ? rawRGB : NULL,
+                                doDepth ? rawDepth : NULL, viewport, &con);
+                        }
                     }
                     
                     // Segmentation rendering (only if needed)
@@ -901,14 +926,29 @@ int MujocoGUI::loopInThread()
                         mjr_render(viewport, &scn, &con);
                         
                         // Read pixels (rgb buffer only, no depth)
-                        mjr_readPixels(rawSegmentation, NULL, viewport, &con);
+                        if(readback.available())
+                        {
+                            readOk = readback.enqueue(con, viewport, true) && readOk;
+                        }
+                        else
+                        {
+                            mjr_readPixels(rawSegmentation, NULL, viewport, &con);
+                        }
                         
                         // Restore original rendering flags
                         for (int i = 0; i < mjNRNDFLAG; i++) {
                             scn.flags[i] = originalFlags[i];
                         }
                     }
-                    packCameraImages();
+                    if(!readOk)
+                    {
+                        std::cerr << "[MuJoCo rendering] " << readback.error() << std::endl;
+                        return -1;
+                    }
+                    if(!readback.available())
+                    {
+                        packCameraImages();
+                    }
                 }
                 
                 if(target == MJ_WINDOW)
@@ -925,6 +965,40 @@ int MujocoGUI::loopInThread()
     }
 }
 
+int MujocoGUI::finishCameraImages()
+{
+    if(exited)
+    {
+        return -1;
+    }
+    if(!readback.available())
+    {
+        return 0;
+    }
+    std::lock_guard<std::recursive_mutex> glLock(glfwMutex);
+    std::lock_guard<std::mutex> bufferLock(camBufferMutex);
+    if(glfwGetCurrentContext() != window)
+    {
+        glfwMakeContextCurrent(window);
+    }
+    if(readback.available())
+    {
+        readback.flush();
+        if(!readback.mapAll())
+        {
+            std::cerr << "[MuJoCo rendering] " << readback.error() << std::endl;
+            return -1;
+        }
+    }
+    packCameraImages();
+    if(readback.available() && !readback.unmapAll())
+    {
+        std::cerr << "[MuJoCo rendering] " << readback.error() << std::endl;
+        return -1;
+    }
+    return 0;
+}
+
 void MujocoGUI::packCameraImages()
 {
     const mjModel* model = sceneAssetModel->get_m();
@@ -938,9 +1012,13 @@ void MujocoGUI::packCameraImages()
     const bool rgbOn = sceneAssetModel->renderRGB;
     const bool depthOn = sceneAssetModel->renderDepth;
     const bool segOn = sceneAssetModel->renderSeg;
-    const unsigned char* rgbSource = rawRGB;
-    const unsigned char* segSource = rawSegmentation;
-    const float* depthSource = rawDepth;
+    const bool pbo = readback.available();
+    const unsigned char* rgbSource = pbo ? readback.rgb() : rawRGB;
+    const unsigned char* segSource = pbo ? readback.segmentation() : rawSegmentation;
+    const float* depthSource = pbo ? readback.depth() : rawDepth;
+    const size_t stride = pbo ? 4 : 3;
+    const size_t redChannel = pbo ? 2 : 0;
+    const size_t blueChannel = pbo ? 0 : 2;
     unsigned char* green = rgb + pixels;
     unsigned char* blue = rgb + 2*pixels;
     unsigned char* segGreen = segmentation + pixels;
@@ -961,21 +1039,22 @@ void MujocoGUI::packCameraImages()
                 {
                     if(depthOn)
                     {
-                        const double value = depthSource[source];
+                        const double value = pbo ?
+                            static_cast<float>(1.0 - depthSource[source]) : depthSource[source];
                         depth[destination] = static_cast<float>(orthographic ?
                             zNear + value * (zFar - zNear) : zNear / (1.0 - value * ratio));
                     }
                     if(rgbOn)
                     {
-                        rgb[destination] = rgbSource[3*source];
-                        green[destination] = rgbSource[3*source+1];
-                        blue[destination] = rgbSource[3*source+2];
+                        rgb[destination] = rgbSource[stride*source+redChannel];
+                        green[destination] = rgbSource[stride*source+1];
+                        blue[destination] = rgbSource[stride*source+blueChannel];
                     }
                     if(segOn)
                     {
-                        segmentation[destination] = segSource[3*source];
-                        segGreen[destination] = segSource[3*source+1];
-                        segBlue[destination] = segSource[3*source+2];
+                        segmentation[destination] = segSource[stride*source+redChannel];
+                        segGreen[destination] = segSource[stride*source+1];
+                        segBlue[destination] = segSource[stride*source+blueChannel];
                     }
                 }
             }
@@ -988,6 +1067,8 @@ void MujocoGUI::releaseInThread()
     if(exited == false)
     {
         std::lock_guard<std::recursive_mutex> glLock (glfwMutex);
+        glfwMakeContextCurrent(window);
+        readback.release();
         freeCameraBuffers();
         if(!renderOwner)
         {

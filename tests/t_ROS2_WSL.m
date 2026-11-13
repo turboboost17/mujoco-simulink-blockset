@@ -121,6 +121,10 @@ classdef t_ROS2_WSL < matlab.unittest.TestCase
                 '**', 'src', 'mujoco', 'mujoco.h'));
             testCase.verifyGreaterThan(numel(headerMatches), 0, ...
                 'Archive missing staged mujoco/mujoco.h header tree.');
+            readbackHeaders = dir(fullfile(pkgDir, 'include', packageName, ...
+                '**', 'pixel_readback.hpp'));
+            testCase.verifyNotEmpty(readbackHeaders, ...
+                'Archive missing the native pixel readback helper header.');
 
             delete(cleanup);
         end

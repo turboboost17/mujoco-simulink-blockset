@@ -12,6 +12,7 @@ arguments
     opts.Repeats (1,1) double {mustBeInteger, mustBePositive} = 3
     opts.StopTime (1,1) double {mustBePositive} = 10
     opts.PhysicsTimestep (1,1) double {mustBeNonnegative} = 0
+    opts.ReadbackMode (1,1) string {mustBeMember(opts.ReadbackMode, ["Auto","Direct"])} = "Direct"
 end
 
 root = fileparts(fileparts(fileparts(mfilename('fullpath'))));
@@ -54,7 +55,7 @@ init = zeros(size(cases, 1), opts.Repeats);
 execution = init;
 samples = floor(opts.StopTime / mj_sampletime(xml)) + 1;
 for k = 1:size(cases, 1)
-    [model, cleanup] = makeModel(cases(k, :), xml);
+    [model, cleanup] = makeModel(cases(k, :), xml, opts.ReadbackMode);
     for repetition = 1:opts.Repeats
         out = sim(model, 'StopTime', num2str(opts.StopTime, 17));
         timing = out.SimulationMetadata.TimingInfo;
@@ -73,7 +74,7 @@ if opts.PhysicsTimestep > 0
 end
 end
 
-function [model, cleanup] = makeModel(c, xml)
+function [model, cleanup] = makeModel(c, xml, readbackMode)
 [~, leaf] = fileparts(tempname);
 model = ['perf_' leaf];
 new_system(model);
@@ -85,6 +86,7 @@ set_param(plant, 'xmlFileRel', xml, 'xmlFile', xml, 'renderingType', c{9}, ...
     'rgbOutOption', onoff{c{2}+1}, 'depthOutOption', onoff{c{3}+1}, ...
     'segmentationOutOption', onoff{c{4}+1}, 'camWidth', c{5}, 'camHeight', c{6}, ...
     'cameraSampleTime', c{7}, 'controlInterfaceType', 'Vector');
+set_param(plant, 'readbackMode', char(readbackMode));
 set_param(model, 'SolverType', 'Fixed-step', 'Solver', 'FixedStepDiscrete', ...
     'SaveOutput', 'off', 'SaveTime', 'off', 'SignalLogging', 'off', ...
     'ReturnWorkspaceOutputs', 'on', 'EnablePacing', 'off');

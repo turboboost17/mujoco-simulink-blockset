@@ -17,6 +17,7 @@
 #include <atomic>
 #include <memory>
 #include "semaphore.hpp"
+#include "pixel_readback.hpp"
 
 // using namespace std::chrono_literals;
 
@@ -138,6 +139,7 @@ public:
     bool renderDepth = true;
     bool renderSeg = true;
     int offscreenSamples = -1;
+    bool usePbo = false;
 
     void step(std::vector<double> u);
     std::vector<double> getSensor(unsigned index);
@@ -173,7 +175,8 @@ enum guiErrCodes
     WINDOW_CREATION_FAILED,
     OFFSCREEN_TARGET_NOT_SUPPORTED,
     RGBD_BUFFER_ALLOC_FAILED,
-    GLFW_INIT_FAILED
+    GLFW_INIT_FAILED,
+    PIXEL_READBACK_FAILED
 };
 
 class MujocoGUI
@@ -195,6 +198,8 @@ class MujocoGUI
     bool allocateCameraBuffers(size_t pixels);
     void freeCameraBuffers();
     MujocoGUI* renderOwner = nullptr;
+    PixelReadback readback;
+    void initReadback();
     unsigned char* rawRGB = nullptr;
     unsigned char* rawSegmentation = nullptr;
     float* rawDepth = nullptr;
@@ -242,6 +247,7 @@ class MujocoGUI
     guiErrCodes initInThread(offscreenSize *offSize = NULL, bool stopAtOffScreenSizeCalc = false,
         MujocoGUI* sharedRenderer = nullptr);
     int loopInThread();
+    int finishCameraImages();
     void releaseInThread();
 
     private:
