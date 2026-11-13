@@ -76,6 +76,16 @@ Git release tags use `M.m.p.r`: `M.m.p` is the bundled MuJoCo version and
   a Write Image parsing/cache failure, so keep codegen verification isolated.
   Native build failures now stop `build` immediately instead of continuing
   with missing MEX files.
+- **Opt-in deterministic pipelining**: `cameraMode='Pipelined'` uses a
+  dedicated `mjData` snapshot and one camera-period latency in MATLAB,
+  with synchronous startup/reset priming. Default scheduling remains
+  synchronous; generated code remains asynchronous. The frame-copy
+  try-lock is now correctly confined to the generated-code consumer (the
+  worker must never exit because a consumer briefly holds the frame lock).
+  The 50-case gate passes, moving-marker tests verify exact one-period
+  latency for both projections, and paused reset retains valid initial
+  frames. At 2 ms physics / 100 ms cameras, parsed 320x240 throughput
+  measured 0.316 ms/sample synchronous and 0.261 pipelined.
 
 - **MuJoCo 3.12.0 -> 3.17.0 upgrade (2026-10-30)**: Windows, Linux x86_64,
   and Linux aarch64 SDKs are pinned to 3.17.0. All six MEX targets and the

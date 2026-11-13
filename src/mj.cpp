@@ -235,13 +235,19 @@ int MujocoModelInstance::initData()
     char err[1000] = "err";
     d = mj_makeData(m);
     if(!d) return -1;
-    else return 0;
+    if(pipelinedRender && !offscreenCam.empty())
+    {
+        renderSnapshot = mj_makeData(m);
+        if(!renderSnapshot) return -1;
+    }
+    return 0;
 }
 
 MujocoModelInstance::~MujocoModelInstance()
 {
-    mj_deleteModel(m);
+    mj_deleteData(renderSnapshot);
     mj_deleteData(d);
+    mj_deleteModel(m);
 }
 
 mjModel *MujocoModelInstance::get_m()
@@ -252,6 +258,17 @@ mjModel *MujocoModelInstance::get_m()
 mjData *MujocoModelInstance::get_d()
 {
     return d;
+}
+
+mjData* MujocoModelInstance::getRenderData()
+{
+    return renderSnapshot ? renderSnapshot : d;
+}
+
+void MujocoModelInstance::snapshotForRendering()
+{
+    std::lock_guard<std::mutex> lock(dMutex);
+    mj_copyData(renderSnapshot, m, d);
 }
 
 double MujocoModelInstance::getSampleTime()
@@ -851,9 +868,9 @@ int MujocoGUI::loopInThread()
                 if(renderOwner)
                 {
                     std::lock_guard<std::mutex> dataLock(sceneAssetModel->dMutex);
-                    mjv_updateCamera(sceneAssetModel->get_m(), sceneAssetModel->get_d(), &cam, &scn);
+                    mjv_updateCamera(sceneAssetModel->get_m(), sceneAssetModel->getRenderData(), &cam, &scn);
                     // Headlights follow each camera even when scene geometry is shared.
-                    mjv_makeLights(sceneAssetModel->get_m(), sceneAssetModel->get_d(), &scn);
+                    mjv_makeLights(sceneAssetModel->get_m(), sceneAssetModel->getRenderData(), &scn);
                 }
                 else
                 {
@@ -1096,7 +1113,8 @@ void MujocoGUI::refreshScene(MujocoModelInstance* mi)
         glfwGetFramebufferSize(window, &viewport.width, &viewport.height);
     }
     mi->dMutex.lock(); // lock before using simulation data
-    mjv_updateScene(mi->get_m(), mi->get_d(), &opt, NULL, &cam, mjCAT_ALL, &scn);
+    mjv_updateScene(mi->get_m(), target == MJ_OFFSCREEN ? mi->getRenderData() : mi->get_d(),
+        &opt, NULL, &cam, mjCAT_ALL, &scn);
     mi->dMutex.unlock();
 }
 void MujocoGUI::addGeomsToScene(MujocoModelInstance* mi)

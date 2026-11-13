@@ -87,6 +87,7 @@ class MujocoModelInstance
 private:
     mjData *d = NULL;
     mjModel *m = NULL;
+    mjData* renderSnapshot = nullptr;
 
     int initCameras();
 
@@ -124,6 +125,8 @@ public:
     double getSampleTime();
     mjModel *get_m();
     mjData *get_d();
+    mjData* getRenderData();
+    void snapshotForRendering();
 
 
     // Camera timing
@@ -140,6 +143,8 @@ public:
     bool renderSeg = true;
     int offscreenSamples = -1;
     bool usePbo = false;
+    bool pipelinedRender = false;
+    bool pipelineRequestPending = false;
 
     void step(std::vector<double> u);
     std::vector<double> getSensor(unsigned index);

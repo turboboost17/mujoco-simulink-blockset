@@ -22,6 +22,12 @@ if ~any(strcmp({mask.Parameters.Name}, 'readbackMode'))
         'Container', mask.getParameter('camWidth').Container);
 end
 mask.getParameter('readbackMode').Value = 'Direct';
+if ~any(strcmp({mask.Parameters.Name}, 'cameraMode'))
+    mask.addParameter('Name', 'cameraMode', 'Type', 'popup', ...
+        'Prompt', 'Camera scheduling', 'TypeOptions', {'Synchronous','Pipelined'}, ...
+        'Value', 'Synchronous', 'Evaluate', 'off', 'Tunable', 'off', ...
+        'Container', mask.getParameter('camWidth').Container);
+end
 sfun = [plant '/S-Function'];
 parameters = get_param(sfun, 'Parameters');
 if isempty(regexp(parameters, '\<offscreenSamples\>', 'once'))
@@ -29,6 +35,9 @@ if isempty(regexp(parameters, '\<offscreenSamples\>', 'once'))
 end
 if isempty(regexp(parameters, '\<readbackMode\>', 'once'))
     parameters = [parameters ',readbackMode'];
+end
+if isempty(regexp(parameters, '\<cameraMode\>', 'once'))
+    parameters = [parameters ',cameraMode'];
 end
 set_param(sfun, 'Parameters', parameters);
 set_param(library, 'Creator', 'MuJoCo Simulink Blockset', ...

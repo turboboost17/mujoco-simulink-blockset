@@ -22,12 +22,14 @@ Entry point:
 - `Performance` (explicit opt-in; excluded unless `Tags` includes `Performance`)
 - `BrickSdf`
 - `SimControlState` (includes two-camera keyframe/full-state initialization,
-  initial pause, reset, repeated runs, and None/Local/Global visualization)
+  initial pause, reset, repeated runs, None/Local/Global visualization, and
+  pipelined startup/reset while paused)
 - `Rendering`, `RenderOff`, `RGB`, `Depth`, `Seg`, `Combo`
 - `ImageLayout` (packed raw slices versus parser outputs, upright markers,
   mixed resolutions, perspective/orthographic metric depth, MSAA-off
   segmentation IDs, invalid MSAA parameter rejection, and Auto/Direct
-  readback equivalence at odd camera resolutions)
+  readback equivalence at odd camera resolutions; a moving marker verifies
+  one-camera-period pipelined latency for both projections)
 - `Examples`, `Gen3` (the Kinova Gen3 + Robotiq 2F-85 pick example), `ROS2`
   (needs ROS Toolbox but no ROS 2 host)
 - `ROS2WSL`, `ROS2Linux`, `ROS2Runtime`, `ROS2PiRuntime`
@@ -98,6 +100,12 @@ Compare readback methods with `bench_render(ReadbackMode="Auto")` and
 `results/readback-comparison-final.csv`). Differences are within run-to-run
 variation, so Direct remains the default. Run WSL code-generation checks
 in a fresh MATLAB process to avoid state/cache contamination from camera tests.
+
+`bench_render(CameraMode="Pipelined", PhysicsTimestep=0.002)` measures the
+opt-in snapshot pipeline. At 2 ms physics / 100 ms cameras, parsed 320x240
+execution measured 0.316 ms/sample synchronous versus 0.261 pipelined.
+The moving-marker tests check exact one-camera-period latency, not just
+throughput; startup and reset intentionally prime a fresh frame immediately.
 
 Initial 4.0 baseline and event-driven wakeup results on Windows/MATLAB R2025a
 with the development GTX 580 (three runs, 10 simulated seconds, 0.1 s

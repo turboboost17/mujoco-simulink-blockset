@@ -178,7 +178,7 @@ add_block('simulink/User-Defined Functions/S-Function', [modelName '/mj_sfun'], 
 % and leave their state lengths unused (mj_sfun parameters 18-25).
 params = sprintf(['''%s'', ''None'', 0, 0, 0, 0, 0, 30, ', ...
     '0.033333333333, %.17g, 1, '''', 0, 0, 0, 0, 0, ', ...
-    '0, 0, 0, 0, 0, 0, 0, 0, -1, ''Auto'''], xmlPath, sampleTime);
+    '0, 0, 0, 0, 0, 0, 0, 0, -1, ''Direct'', ''Synchronous'''], xmlPath, sampleTime);
 set_param([modelName '/mj_sfun'], 'FunctionName', 'mj_sfun', 'Parameters', params);
 
 for outIdx = 1:4

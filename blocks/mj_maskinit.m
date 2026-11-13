@@ -37,6 +37,7 @@
 %  24: FULL_STATE_LENGTH_INDEX     - fullStateLength
 %  25: OFFSCREEN_SAMPLES_INDEX     - offscreenSamples (-1 = MJCF default)
 %  26: READBACK_MODE_INDEX         - readbackMode (Auto PBO / Direct)
+%  27: CAMERA_MODE_INDEX           - cameraMode (Synchronous / Pipelined)
 %
 % Simulation control / state options (Simulation Control tab):
 %   - timeOutOption:     'time' outport (MuJoCo d->time, drives ROS 2 /clock)

@@ -142,6 +142,15 @@ image layout and depth units. `Direct` remains the default: paired tests
 on the development GPU found no meaningful PBO speedup. Benchmark `Auto`
 on your GPU before selecting it.
 
+**Camera scheduling** defaults to `Synchronous`. In MATLAB simulation,
+`Pipelined` renders a dedicated data snapshot while physics continues and
+publishes it at the next camera hit: one camera-period latency in steady
+state, independent of how quickly the worker finishes. Startup and reset
+prime the camera synchronously so initial/paused models have valid images
+and no pre-reset frame leaks through. Waiting for an unfinished frame is
+bounded by the same 30 s rendering timeout. Generated targets retain their
+existing asynchronous, nonblocking camera behavior.
+
 ### Camera layout migration
 
 The raw Plant camera ports now pack each camera in upright MATLAB

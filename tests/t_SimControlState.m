@@ -195,6 +195,16 @@ classdef t_SimControlState < matlab.unittest.TestCase
         end
     end
 
+    methods (Test, TestTags = {'Core', 'SimControlState', 'Rendering'})
+        function pipelinedStartupAndResetWhilePaused(testCase)
+            [mdl, plant] = testCase.buildModel('Both', 'None', true, true, true);
+            set_param(plant, 'cameraMode', 'Pipelined');
+            set_param([mdl '/pauseSig'], 'Time', '0');
+            set_param([mdl '/resetSig'], 'Time', '0.004');
+            testCase.verifyCameraRun(mdl);
+        end
+    end
+
     methods (Access = private)
         function x0 = cameraInitialState(testCase, out, mode)
             if strcmp(mode, 'Full state vector')

@@ -115,6 +115,32 @@ classdef t_ImageLayout < matlab.unittest.TestCase
             testCase.verifyEqual(automatic.depth1, direct.depth1, 'AbsTol', single(1e-6));
             testCase.verifyEqual(automatic.depth2, direct.depth2, 'AbsTol', single(1e-6));
         end
+
+        function pipelinedFramesHaveOneCameraPeriodLatency(testCase, Projection)
+            folder = testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture).Folder;
+            xml = fullfile(folder, 'moving_marker.xml');
+            writeMotionScene(xml, Projection);
+            [model, plant] = testCase.makeModel(xml);
+            set_param(plant, 'cameraSampleTime', '0.02');
+            [~, ~, bus] = mj_initbus(xml, [72 96], [48 64]);
+            [cameras, ~] = mj_buselements(bus);
+            addImageLogs(model, plant, cameras);
+            logs = find_system(model, 'BlockType', 'ToWorkspace');
+            setCameraLogs(logs);
+            reference = sim(model, 'StopTime', '0.1');
+            set_param(plant, 'cameraMode', 'Pipelined');
+            pipelined = sim(model, 'StopTime', '0.1');
+            testCase.verifySize(pipelined.rgb1, [48 72 3 6]);
+            testCase.verifyNotEqual(reference.rgb1(:, :, :, 1), reference.rgb1(:, :, :, end), ...
+                'The marker must move so latency is observable.');
+            testCase.verifyEqual(pipelined.rgb1(:, :, :, 1), reference.rgb1(:, :, :, 1));
+            testCase.verifyEqual(pipelined.rgb1(:, :, :, 2:end), reference.rgb1(:, :, :, 1:end-1));
+            testCase.verifyEqual(pipelined.rgb2(:, :, :, 2:end), reference.rgb2(:, :, :, 1:end-1));
+            testCase.verifyEqual(pipelined.seg1(:, :, :, 2:end), reference.seg1(:, :, :, 1:end-1));
+            testCase.verifyEqual(pipelined.depth1(:, :, 2:end), reference.depth1(:, :, 1:end-1), ...
+                'AbsTol', single(1e-6));
+        end
     end
 
     methods (Access = private)
@@ -212,4 +238,24 @@ try
 catch exception
     message = getReport(exception, 'extended', 'hyperlinks', 'off');
 end
+end
+
+function setCameraLogs(logs)
+for k = 1:numel(logs)
+    set_param(logs{k}, 'MaxDataPoints', 'inf', 'SampleTime', '0.02');
+end
+end
+
+function writeMotionScene(file, projection)
+writeScene(file, projection);
+text = fileread(file);
+text = strrep(text, ...
+    '<geom name="red" type="box" pos="-0.5 0.5 0.15" size="0.2 0.2 0.15" rgba="1 0 0 1"/>', ...
+    ['<body pos="-0.5 0.5 0.15"><joint name="marker" type="slide" axis="1 0 0"/>' ...
+    '<geom name="red" type="box" size="0.2 0.2 0.15" rgba="1 0 0 1"/></body>']);
+text = strrep(text, '<key name="view" time="1"/>', '<key name="view" time="1" qvel="3 0"/>');
+fid = fopen(file, 'w');
+assert(fid >= 0, 't_ImageLayout:write', 'Cannot write moving-marker fixture.');
+cleanup = onCleanup(@() fclose(fid));
+fprintf(fid, '%s', text);
 end

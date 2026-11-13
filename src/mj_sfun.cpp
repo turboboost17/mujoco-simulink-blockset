@@ -56,6 +56,7 @@ typedef enum {
     FULL_STATE_LENGTH_INDEX,      // mj_stateSize(mjSTATE_INTEGRATION)
     OFFSCREEN_SAMPLES_INDEX,      // -1 uses MJCF, 0 disables offscreen MSAA
     READBACK_MODE_INDEX,          // Auto PBO or Direct mjr_readPixels
+    CAMERA_MODE_INDEX,            // Synchronous or one-period Pipelined (MEX)
     PARAM_COUNT
 } paramIdx;
 
@@ -540,6 +541,12 @@ static void mdlStart(SimStruct *S)
         ssSetLocalErrorStatus(S, "Pixel readback mode must be Auto or Direct.");
         return;
     }
+    const std::string cameraMode = getUtf8Param(S, CAMERA_MODE_INDEX);
+    if(cameraMode != "Synchronous" && cameraMode != "Pipelined")
+    {
+        ssSetLocalErrorStatus(S, "Camera scheduling must be Synchronous or Pipelined.");
+        return;
+    }
     /* 
         create a unique pointer to instance and assign to mi.
         Had to be done since the instance cannot be movied/copied to another address due to mutex.
@@ -554,6 +561,14 @@ static void mdlStart(SimStruct *S)
     sd.miInitMutex.unlock(); 
     sd.mi[miIndex]->offscreenSamples = static_cast<int>(samples);
     sd.mi[miIndex]->usePbo = readbackMode == "Auto";
+#ifdef MATLAB_MEX_FILE
+    sd.mi[miIndex]->pipelinedRender = cameraMode == "Pipelined";
+#else
+    if(cameraMode == "Pipelined")
+    {
+        ssWarning(S, "Pipelined camera scheduling is for MATLAB simulation; generated code retains asynchronous rendering.");
+    }
+#endif
 
     // Decide camera path upfront. On headless targets (Pi/remote ROS2),
     // disabling all image outputs should avoid any offscreen GL init work.
@@ -877,15 +892,7 @@ void renderingThreadFcn()
 
             if(miTemp->shouldCameraRenderNow == true)
             {
-#ifdef MATLAB_MEX_FILE
-                std::unique_lock<std::mutex> frameLock(miTemp->cameraFrameMutex);
-#else
-                std::unique_lock<std::mutex> frameLock(miTemp->cameraFrameMutex, std::try_to_lock);
-                if(!frameLock.owns_lock())
-                {
-                    return;
-                }
-#endif
+                std::lock_guard<std::mutex> frameLock(miTemp->cameraFrameMutex);
                 // if rendering is already done and not consumed, dont do again
                 bool rendered = true;
                 for(int camIndex=0; camIndex<miTemp->offscreenCam.size(); camIndex++)
@@ -902,7 +909,10 @@ void renderingThreadFcn()
                 }
                 if(rendered)
                 {
-                    miTemp->lastRenderTime = miTemp->getTime();
+                    if(!miTemp->pipelinedRender)
+                    {
+                        miTemp->lastRenderTime = miTemp->getTime();
+                    }
                     miTemp->isCameraDataNew = true;
                 }
                 else
@@ -985,6 +995,35 @@ void renderingThreadFcn()
     glfwTerminate();
 }
 
+static bool rendererHasError(SimStruct* S)
+{
+    std::lock_guard<std::mutex> lock(sd.renderingInitErrMutex);
+    if(sd.renderingInitErr == NO_ERR) return false;
+    ssSetLocalErrorStatus(S, sd.renderingInitErr == PIXEL_READBACK_FAILED ?
+        "MuJoCo pixel readback failed. Select Direct readback and check the renderer diagnostic." :
+        "MuJoCo rendering initialization failed. Check OpenGL support and camera settings.");
+    return true;
+}
+
+static void copyCameraOutputs(SimStruct* S, const shared_ptr<MujocoModelInstance>& mi)
+{
+#ifdef MATLAB_MEX_FILE
+    std::unique_lock<std::mutex> lock(mi->cameraFrameMutex);
+#else
+    std::unique_lock<std::mutex> lock(mi->cameraFrameMutex, std::try_to_lock);
+    if(!lock.owns_lock()) return;
+#endif
+    if(mi->isCameraDataNew.exchange(false))
+    {
+        mi->getCameraRGB(static_cast<uint8_t*>(ssGetOutputPortSignal(S, RGB_PORT_INDEX)),
+            ssGetOutputPortWidth(S, RGB_PORT_INDEX));
+        mi->getCameraDepth(static_cast<float*>(ssGetOutputPortSignal(S, DEPTH_PORT_INDEX)),
+            ssGetOutputPortWidth(S, DEPTH_PORT_INDEX));
+        mi->getCameraSegmentation(static_cast<uint8_t*>(ssGetOutputPortSignal(S, SEGMENTATION_PORT_INDEX)),
+            ssGetOutputPortWidth(S, SEGMENTATION_PORT_INDEX));
+    }
+}
+
 static void mdlOutputs(SimStruct *S, int_T tid)
 {
     int miIndex = ssGetIWorkValue(S, MI_IW_IDX);
@@ -996,6 +1035,7 @@ static void mdlOutputs(SimStruct *S, int_T tid)
     }
 
     auto &miTemp = sd.mi[miIndex]; 
+    bool restartCameraPipeline = false;
 
     // INITIAL STATE / RESET (applied before outputs so they reflect the new state in this step)
     {
@@ -1010,6 +1050,7 @@ static void mdlOutputs(SimStruct *S, int_T tid)
             ssSetIWorkValue(S, RESET_PREV_IW_IDX, resetNow);
         }
         bool firstCall = !ssGetIWorkValue(S, INIT_DONE_IW_IDX);
+        restartCameraPipeline = firstCall || resetEdge;
         ssSetIWorkValue(S, INIT_DONE_IW_IDX, 1);
         int keyIndex = ssGetIWorkValue(S, KEYFRAME_IW_IDX);
 
@@ -1076,6 +1117,49 @@ static void mdlOutputs(SimStruct *S, int_T tid)
         sd.renderingThreadStarted = true;
         sd.renderingThread = std::thread(renderingThreadFcn);
     }
+    if(rendererHasError(S)) return;
+
+#ifdef MATLAB_MEX_FILE
+    if(miTemp->pipelinedRender && !miTemp->offscreenCam.empty())
+    {
+        const bool cameraHit = restartCameraPipeline ||
+            miTemp->getTime() - miTemp->lastRenderTime.load() > miTemp->cameraRenderInterval - 0.00001;
+        if(cameraHit)
+        {
+            auto finishPending = [&] {
+                if(miTemp->pipelineRequestPending &&
+                    !miTemp->cameraSync.try_acquire_for(std::chrono::seconds(30)))
+                {
+                    ssSetLocalErrorStatus(S, "MuJoCo pipelined camera rendering timed out after 30 seconds.");
+                    return false;
+                }
+                miTemp->pipelineRequestPending = false;
+                return !rendererHasError(S);
+            };
+            auto request = [&] {
+                miTemp->snapshotForRendering();
+                miTemp->lastRenderTime = miTemp->getTime();
+                miTemp->pipelineRequestPending = true;
+                miTemp->shouldCameraRenderNow = true;
+                wakeRenderer();
+            };
+            if(!finishPending()) return;
+            if(restartCameraPipeline)
+            {
+                // Prime startup/reset synchronously; never expose a pre-reset frame.
+                request();
+                if(!finishPending()) return;
+                copyCameraOutputs(S, miTemp);
+            }
+            else
+            {
+                copyCameraOutputs(S, miTemp);
+                request();
+            }
+        }
+        return;
+    }
+#endif
 
     // Render camera based on the current states. mdlupdate will be called after mdloutputs and update moves the time tk to tk+1
     if(miTemp->offscreenCam.size() != 0)
@@ -1100,33 +1184,8 @@ static void mdlOutputs(SimStruct *S, int_T tid)
         }
     }
 
-    {
-        std::lock_guard<std::mutex> lock(sd.renderingInitErrMutex);
-        if(sd.renderingInitErr != NO_ERR)
-        {
-            ssSetLocalErrorStatus(S, sd.renderingInitErr == PIXEL_READBACK_FAILED ?
-                "MuJoCo pixel readback failed. Select Direct readback and check the renderer diagnostic." :
-                "MuJoCo rendering initialization failed. Check OpenGL support and camera settings.");
-            return;
-        }
-    }
-
-    // Copy camera to output
-    uint8_T *rgbOut = (uint8_T *) ssGetOutputPortSignal(S, RGB_PORT_INDEX);
-    real32_T *depthOut = (real32_T *) ssGetOutputPortSignal(S, DEPTH_PORT_INDEX);
-    uint8_T *segOut = (uint8_T *) ssGetOutputPortSignal(S, SEGMENTATION_PORT_INDEX);
-    std::lock_guard<std::mutex> frameLock(miTemp->cameraFrameMutex);
-    if(miTemp->isCameraDataNew.exchange(false))
-    {
-        //avoid unnecessary memcpy. copy only when there is new data. Rest of the time steps, old data will be output
-        // Pass buffer sizes to prevent overflow if custom resolution exceeds allocated buffer
-        size_t rgbBufSize = ssGetOutputPortWidth(S, RGB_PORT_INDEX);
-        size_t depthBufSize = ssGetOutputPortWidth(S, DEPTH_PORT_INDEX);
-        size_t segBufSize = ssGetOutputPortWidth(S, SEGMENTATION_PORT_INDEX);
-        miTemp->getCameraRGB((uint8_t *) rgbOut, rgbBufSize);
-        miTemp->getCameraDepth((float *) depthOut, depthBufSize);
-        miTemp->getCameraSegmentation((uint8_t *) segOut, segBufSize);
-    }
+    if(rendererHasError(S)) return;
+    copyCameraOutputs(S, miTemp);
 }
 
 static void mdlTerminate(SimStruct *S)
