@@ -68,6 +68,20 @@ milliseconds per physics sample in fresh MATLAB processes on the same
 GPU/driver. The performance tests use a generous desktop regression budget,
 not a real-time guarantee or a substitute for application profiling.
 
+For a faster physics loop with slower cameras:
+
+    bench_render(Cases={'no_cameras','all3_320','parsed_320'}, ...
+        PhysicsTimestep=0.002, StopTime=10, Repeats=3)
+
+`PhysicsTimestep` changes a temporary copy of the dummy MJCF, not the
+shipped asset. At 2 ms physics and 100 ms cameras, the measured costs were
+0.039 ms/sample without cameras, 0.334 with image ports, and 0.338 with
+parsers (`results/camera-rate-4.0.0.csv`). The approximately 0.004 ms parser
+increment does not justify changing native S-function scheduling: the
+Plant's existing Rate Transition blocks already run image consumers at
+`cameraSampleTime`. These are average throughput numbers, not per-step
+latency bounds.
+
 Initial 4.0 baseline and event-driven wakeup results on Windows/MATLAB R2025a
 with the development GTX 580 (three runs, 10 simulated seconds, 0.1 s
 physics samples):

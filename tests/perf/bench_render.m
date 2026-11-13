@@ -5,15 +5,30 @@ function results = bench_render(opts)
 %   renderer change in fresh MATLAB processes on the same GPU/driver.
 %   BENCH_RENDER(Cases={'all3_320'}, Repeats=3, StopTime=10) selects cases.
 %   Timing includes the render worker; initialization is reported separately.
+%   PhysicsTimestep overrides the dummy model in a temporary XML copy for
+%   measuring camera/physics rate separation (zero keeps the model default).
 arguments
     opts.Cases cell = {}
     opts.Repeats (1,1) double {mustBeInteger, mustBePositive} = 3
     opts.StopTime (1,1) double {mustBePositive} = 10
+    opts.PhysicsTimestep (1,1) double {mustBeNonnegative} = 0
 end
 
 root = fileparts(fileparts(fileparts(mfilename('fullpath'))));
 addpath(fullfile(root, 'blocks'), fullfile(root, 'examples'));
 load_system('mjLib');
+xml = which('dummy.xml');
+if opts.PhysicsTimestep > 0
+    text = regexprep(fileread(xml), 'timestep="[^"]+"', ...
+        ['timestep="' num2str(opts.PhysicsTimestep, 17) '"'], 'once');
+    xml = [tempname '.xml'];
+    fid = fopen(xml, 'w');
+    assert(fid >= 0, 'bench_render:xml', 'Cannot write benchmark fixture.');
+    closeFile = onCleanup(@() fclose(fid));
+    fwrite(fid, text);
+    delete(closeFile);
+    deleteXml = onCleanup(@() delete(xml));
+end
 cases = {
     'no_cameras',    0, 0, 0, '320',        '240',       '0.1', 0, 'None'
     'rgb_640',       1, 0, 0, '640',        '480',       '0.1', 0, 'None'
@@ -37,9 +52,9 @@ end
 
 init = zeros(size(cases, 1), opts.Repeats);
 execution = init;
-samples = floor(opts.StopTime / mj_sampletime(which('dummy.xml'))) + 1;
+samples = floor(opts.StopTime / mj_sampletime(xml)) + 1;
 for k = 1:size(cases, 1)
-    [model, cleanup] = makeModel(cases(k, :));
+    [model, cleanup] = makeModel(cases(k, :), xml);
     for repetition = 1:opts.Repeats
         out = sim(model, 'StopTime', num2str(opts.StopTime, 17));
         timing = out.SimulationMetadata.TimingInfo;
@@ -53,9 +68,12 @@ end
 results = table(string(cases(:, 1)), median(init, 2), median(execution, 2), ...
     1000 * median(execution, 2) / samples, ...
     'VariableNames', {'Case', 'InitializationSeconds', 'ExecutionSeconds', 'MsPerSample'});
+if opts.PhysicsTimestep > 0
+    delete(deleteXml);
+end
 end
 
-function [model, cleanup] = makeModel(c)
+function [model, cleanup] = makeModel(c, xml)
 [~, leaf] = fileparts(tempname);
 model = ['perf_' leaf];
 new_system(model);
@@ -63,7 +81,6 @@ cleanup = onCleanup(@() close_system(model, 0));
 plant = [model '/plant'];
 add_block('mjLib/MuJoCo Plant', plant);
 onoff = {'off', 'on'};
-xml = which('dummy.xml');
 set_param(plant, 'xmlFileRel', xml, 'xmlFile', xml, 'renderingType', c{9}, ...
     'rgbOutOption', onoff{c{2}+1}, 'depthOutOption', onoff{c{3}+1}, ...
     'segmentationOutOption', onoff{c{4}+1}, 'camWidth', c{5}, 'camHeight', c{6}, ...

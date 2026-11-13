@@ -57,6 +57,13 @@ Git release tags use `M.m.p.r`: `M.m.p` is the bundled MuJoCo version and
   polls window events. The rendering/example/state gate passed 45/45;
   the local-GUI 320x240 case measured 14.95 ms/sample versus 12.42 without
   visualization. Further readback/pipelining work remains separate.
+- **Camera-rate port evaluation**: at 2 ms physics and 100 ms cameras,
+  320x240 image ports cost 0.334 ms/sample and their native-layout parsers
+  0.338 ms/sample (0.039 with cameras off). All three existing image Rate
+  Transition blocks already use `cameraSampleTime`. Defer port-based
+  S-function sample times: the roughly 1.2% parser increment does not
+  justify the extra state/update scheduling complexity. Re-evaluate if a
+  later workload shows a meaningful downstream bottleneck.
 
 - **MuJoCo 3.12.0 -> 3.17.0 upgrade (2026-10-30)**: Windows, Linux x86_64,
   and Linux aarch64 SDKs are pinned to 3.17.0. All six MEX targets and the
