@@ -862,20 +862,6 @@ void renderingThreadFcn()
     {
         bool didRenderWork = false;
 
-        // Visualization window(s)
-        for(int index=0; index<sd.mg.size(); index++)
-        {
-            auto duration = std::chrono::steady_clock::now() - sd.mg[index]->lastRenderClockTime;
-            if (duration>sd.mg[index]->renderInterval)
-            {
-                if(sd.mg[index]->loopInThread() == 0) 
-                {
-                    sd.mg[index]->lastRenderClockTime = std::chrono::steady_clock::now();
-                    didRenderWork = true;
-                }
-            }
-        }
-
         // Offscreen buffers
         for(int miIndex=0; miIndex<sd.mi.size(); miIndex++)
         {   
@@ -908,6 +894,30 @@ void renderingThreadFcn()
                 miTemp->cameraSync.release();
                 didRenderWork = true;
                 
+            }
+        }
+        if(sd.signalThreadExit)
+        {
+            break;
+        }
+
+        // A GUI swap may wait for vsync; service queued camera work first.
+        for(int index=0; index<sd.mg.size(); index++)
+        {
+            if(cameraRequestPending())
+            {
+                std::lock_guard<std::recursive_mutex> glLock(glfwMutex);
+                glfwPollEvents();
+                break;
+            }
+            auto duration = std::chrono::steady_clock::now() - sd.mg[index]->lastRenderClockTime;
+            if(duration > sd.mg[index]->renderInterval)
+            {
+                if(sd.mg[index]->loopInThread() == 0)
+                {
+                    sd.mg[index]->lastRenderClockTime = std::chrono::steady_clock::now();
+                    didRenderWork = true;
+                }
             }
         }
         // If there is nothing to render, donot keep spinning while loop

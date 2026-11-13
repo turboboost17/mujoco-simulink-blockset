@@ -52,6 +52,11 @@ Git release tags use `M.m.p.r`: `M.m.p` is the bundled MuJoCo version and
   an explicit parameter error. The fresh-process brick/example/layout/state
   gate passed 38/38; MSAA-off coverage uses an MJCF requesting four samples
   and checks unblended segmentation IDs and metric depth.
+- **Camera-first scheduling**: offscreen requests are serviced before
+  vsync-backed GUI swaps. Pending camera work skips a GUI draw but still
+  polls window events. The rendering/example/state gate passed 45/45;
+  the local-GUI 320x240 case measured 14.95 ms/sample versus 12.42 without
+  visualization. Further readback/pipelining work remains separate.
 
 - **MuJoCo 3.12.0 -> 3.17.0 upgrade (2026-10-30)**: Windows, Linux x86_64,
   and Linux aarch64 SDKs are pinned to 3.17.0. All six MEX targets and the

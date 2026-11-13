@@ -21,6 +21,7 @@
 // using namespace std::chrono_literals;
 
 mjModel* mj_loadXMLWithPlugins(const std::string& file, const mjVFS* vfs, char* error, int error_sz);
+extern std::recursive_mutex glfwMutex;
 
 class sensorInterface
 {
