@@ -95,6 +95,19 @@ Git release tags use `M.m.p.r`: `M.m.p` is the bundled MuJoCo version and
   advance correctly, and pause/reset and invalid-value checks pass.
   Test discovery is now strict after an invalid test helper exposed the
   runner's previous silent class-exclusion behavior.
+- **Final 4.0.0 gates (2026-11-13)**: local suite 107/107 (WSL, Pi and
+  Linux native excluded); WSL codegen 3/3 in an isolated process; strict
+  Raspberry Pi build/deploy/runtime 1/1 with camera checks; opt-in
+  performance tests 4/4; paced-sample pause/continue/stop responsiveness
+  1/1. The Pi test now stops only its recorded launch PID.
+- **README media (D10)**: re-rendered with the current renderer. GIF and MP4
+  are pixel-equivalent to the committed files (mean differences 0.04 and
+  0.04 intensity levels); the gen3 diagram is identical. `camera_modes.png`
+  shows the same RGB and segmentation panels, but its depth panel has a
+  different colour normalisation, so it was not replaced. Depth values
+  themselves are checked analytically (flat floor at 3 m in both projections
+  in `t_ImageLayout`). Open item: confirm the montage's depth clipping/colour
+  mapping before refreshing that image.
 
 - **MuJoCo 3.12.0 -> 3.17.0 upgrade (2026-10-30)**: Windows, Linux x86_64,
   and Linux aarch64 SDKs are pinned to 3.17.0. All six MEX targets and the

@@ -330,6 +330,69 @@ Steps for building/rebuilding the C-MEX S-Function code. These instructions are 
     - `>> build`
     - `>> smoke_brick_sdf_plugin`
 
+## Performance Tuning
+
+Benchmarks use `tests/perf/bench_render.m` on a development Windows PC
+(GTX 580, MATLAB R2025a). Each value is the median of three runs of
+execution time per physics sample (the benchmark model's timestep is 0.1 s),
+with image logging disabled. The "before" column is MuJoCo 4.0 with the
+original renderer; the "current" column is this release. Your numbers will
+differ with GPU, driver and model.
+
+| Case | 4.0 before (ms/sample) | Current (ms/sample) |
+|---|---:|---:|
+| No cameras | 0.057 | 0.053 |
+| Two 640x480 RGB cameras | 21.97 | 11.32 |
+| Two 640x480 depth cameras | 21.70 | 17.23 |
+| Two 640x480 segmentation cameras | 21.15 | 8.86 |
+| RGB + depth + segmentation, 640x480 | 35.38 | 30.94 |
+| RGB + depth + segmentation, 320x240 | 21.05 | 12.38 |
+| 1280x720 + 640x480, raw ports (no parsers) | 37.51 | 47.97 |
+| Same, with all six parsers | 154.69 | 47.31 |
+| Same, one camera update per second | 8.95 | 8.03 |
+
+The raw-port mixed-resolution case is slower. Image packing now happens in
+the render worker, so a model that reads raw camera ports pays that cost on
+every camera update, while parser-based models gain substantially. Where
+possible, use parser outputs or equal camera sizes for raw consumers.
+
+Settings that matter, roughly in order of impact:
+
+- **Camera rate and resolution.** Image cost scales with pixels times update
+  rate. Use the slowest `cameraSampleTime` and the smallest camera size that
+  your task needs.
+- **Turn off unused channels.** Disable RGB, depth or segmentation outputs
+  you do not use. Segmentation-only was the cheapest 640x480 case above.
+- **Log at camera rate.** Do not log full-rate image signals. The examples
+  use `To Workspace` blocks at the camera rate with a finite `MaxDataPoints`.
+- **Readback method.** Keep `readbackMode` at `Direct`, the default. PBO
+  (`Auto`) matched it on the development GPU, so benchmark it on your own
+  hardware before enabling it.
+- **Camera scheduling.** `cameraMode = Pipelined` gives one camera period of
+  latency in exchange for less blocking. At 2 ms physics and 100 ms cameras,
+  parsed 320x240 execution fell from 0.316 to 0.261 ms/sample. Use it only
+  where that latency is acceptable.
+- **Offscreen MSAA.** For segmentation- or depth-heavy setups, set
+  `offscreenSamples` to `0`. Multisampling adds a resolve step and can blend
+  segmentation colours. This was not separately timed here.
+- **Visualization.** Use `None` for headless batch runs. A `Local` window
+  shares the GPU with offscreen rendering; in one run it added about 2.5
+  ms/sample at 320x240, and in another it added nothing measurable.
+- **Physics steps per sample.** `physicsStepsPerSample` holds controls over
+  several MuJoCo steps to cut Simulink overhead at high physics rates. It was
+  not benchmarked on a full manipulator model.
+- **Solver and integration settings.** Choose the timestep, integrator and
+  solver tolerance deliberately, and check accuracy before loosening them.
+  The shipped `dummy.xml` uses `tolerance="1e-10"` and `iterations="50"`.
+- **Model initialization.** `mj_xmlcache` caches compiled MJCF and bus
+  information by file content. On the Gen3 example, the first mask update
+  dropped from 58 s to 5.7 s. Edits to the XML or its assets invalidate the
+  cache automatically.
+
+To reproduce the matrix, run `bench_render(Repeats=3)` from `tests/perf` in a
+fresh MATLAB process. See [tests/README.md](tests/README.md) for the
+performance tests and the physics-rate and readback variants.
+
 ## Tips and Tricks
 - ***Code generation*** - The MuJoCo Plant block supports code generation (Simulink Coder) and monitor and tune for host target. Refer to [mj_monitorTune.slx](examples/mj_monitorTune.slx) for more info.
 - ***Performance improvement*** - Mask initialization caches the compiled MJCF and its bus definitions by file content (`mj_xmlcache`), so repeated model updates do not recompile an unchanged XML. In case you want to remove the remaining mask initialization overhead, you can directly use the underlying S-Function. Select the MuJoCo Plant block and Ctrl+U to look under the subsystem mask. Make sure to call the initialization functions (whenever the MJCF XML model changes).
