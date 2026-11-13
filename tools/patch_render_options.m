@@ -28,6 +28,12 @@ if ~any(strcmp({mask.Parameters.Name}, 'cameraMode'))
         'Value', 'Synchronous', 'Evaluate', 'off', 'Tunable', 'off', ...
         'Container', mask.getParameter('camWidth').Container);
 end
+if ~any(strcmp({mask.Parameters.Name}, 'physicsStepsPerSample'))
+    mask.addParameter('Name', 'physicsStepsPerSample', 'Type', 'edit', ...
+        'Prompt', 'Physics steps per sample (1..1000)', 'Value', '1', ...
+        'Evaluate', 'on', 'Tunable', 'off', ...
+        'Container', mask.getParameter('keyframeName').Container);
+end
 sfun = [plant '/S-Function'];
 parameters = get_param(sfun, 'Parameters');
 if isempty(regexp(parameters, '\<offscreenSamples\>', 'once'))
@@ -38,6 +44,9 @@ if isempty(regexp(parameters, '\<readbackMode\>', 'once'))
 end
 if isempty(regexp(parameters, '\<cameraMode\>', 'once'))
     parameters = [parameters ',cameraMode'];
+end
+if isempty(regexp(parameters, '\<physicsStepsPerSample\>', 'once'))
+    parameters = [parameters ',physicsStepsPerSample'];
 end
 set_param(sfun, 'Parameters', parameters);
 set_param(library, 'Creator', 'MuJoCo Simulink Blockset', ...

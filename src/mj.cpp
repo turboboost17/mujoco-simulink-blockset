@@ -410,7 +410,10 @@ void MujocoModelInstance::step(std::vector<double> u)
     {
         d->ctrl[index] = u[index];
     }
-    mj_step(m, d);
+    for(int stepIndex = 0; stepIndex < physicsStepsPerSample; ++stepIndex)
+    {
+        mj_step(m, d);
+    }
     dMutex.unlock();
 }
 

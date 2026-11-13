@@ -145,6 +145,7 @@ public:
     bool usePbo = false;
     bool pipelinedRender = false;
     bool pipelineRequestPending = false;
+    int physicsStepsPerSample = 1;
 
     void step(std::vector<double> u);
     std::vector<double> getSensor(unsigned index);

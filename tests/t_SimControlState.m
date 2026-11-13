@@ -12,6 +12,7 @@ classdef t_SimControlState < matlab.unittest.TestCase
     properties (TestParameter)
         cameraInitMode = {'Keyframe vector', 'Full state vector'}
         cameraRendering = {'None', 'Local', 'Global'}
+        invalidPhysicsSteps = {'0', '1.5', '1001', 'NaN'}
     end
 
     methods (TestClassSetup)
@@ -195,6 +196,44 @@ classdef t_SimControlState < matlab.unittest.TestCase
         end
     end
 
+    methods (Test, TestTags = {'Core', 'SimControlState'})
+        function physicsSubstepsAdvanceAtControlRate(testCase)
+            [mdl, plant] = testCase.buildModel('Both', 'None', false, false);
+            set_param(plant, 'physicsStepsPerSample', '5');
+            set_param(mdl, 'FixedStep', '0.01');
+            out = sim(mdl, 'StopTime', '0.05');
+            time = testCase.signal(out, 'time');
+            testCase.verifyEqual(str2double(get_param(plant, 'sampleTime')), 0.01, 'AbsTol', 1e-12);
+            testCase.verifyEqual(time.Data(:), (0:0.01:0.05)', 'AbsTol', 1e-12);
+        end
+
+        function physicsSubstepsMatchFineStepStates(testCase)
+            [mdl, plant] = testCase.buildModel('Full state vector', 'None', false, false);
+            fine = testCase.matrix(testCase.signal(sim(mdl, 'StopTime', '0.1'), 'fullState'));
+            set_param(plant, 'physicsStepsPerSample', '5');
+            set_param(mdl, 'FixedStep', '0.01');
+            coarse = testCase.matrix(testCase.signal(sim(mdl, 'StopTime', '0.1'), 'fullState'));
+            testCase.verifyEqual(coarse, fine(1:5:end, :), 'AbsTol', 1e-12);
+        end
+
+        function physicsSubstepsHoldWhilePaused(testCase)
+            [mdl, plant] = testCase.buildModel('Full state vector', 'None', true, true);
+            set_param(plant, 'physicsStepsPerSample', '5');
+            set_param([mdl '/pauseSig'], 'Time', '0', 'SampleTime', '0.01');
+            set_param([mdl '/resetSig'], 'Time', '0.02', 'SampleTime', '0.01');
+            set_param(mdl, 'FixedStep', '0.01');
+            out = sim(mdl, 'StopTime', '0.05');
+            state = testCase.matrix(testCase.signal(out, 'fullState'));
+            testCase.verifyEqual(state, repmat(state(1, :), size(state, 1), 1), 'AbsTol', 1e-12);
+        end
+
+        function invalidPhysicsStepCountsAreRejected(testCase, invalidPhysicsSteps)
+            [mdl, plant] = testCase.buildModel('None', 'None', false, false);
+            message = testCase.physicsOptionError(mdl, plant, invalidPhysicsSteps);
+            testCase.verifySubstring(message, 'physicsStepsPerSample');
+        end
+    end
+
     methods (Test, TestTags = {'Core', 'SimControlState', 'Rendering'})
         function pipelinedStartupAndResetWhilePaused(testCase)
             [mdl, plant] = testCase.buildModel('Both', 'None', true, true, true);
@@ -203,6 +242,7 @@ classdef t_SimControlState < matlab.unittest.TestCase
             set_param([mdl '/resetSig'], 'Time', '0.004');
             testCase.verifyCameraRun(mdl);
         end
+
     end
 
     methods (Access = private)
@@ -298,6 +338,16 @@ classdef t_SimControlState < matlab.unittest.TestCase
     end
 
     methods (Static, Access = private)
+        function message = physicsOptionError(model, plant, value)
+            message = '';
+            try
+                set_param(plant, 'physicsStepsPerSample', value);
+                set_param(model, 'SimulationCommand', 'update');
+            catch exception
+                message = getReport(exception, 'extended', 'hyperlinks', 'off');
+            end
+        end
+
         function v = signal(out, name)
             ds = out.yout;
             for k = 1:ds.numElements

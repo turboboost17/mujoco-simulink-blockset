@@ -86,6 +86,15 @@ Git release tags use `M.m.p.r`: `M.m.p` is the bundled MuJoCo version and
   latency for both projections, and paused reset retains valid initial
   frames. At 2 ms physics / 100 ms cameras, parsed 320x240 throughput
   measured 0.316 ms/sample synchronous and 0.261 pipelined.
+- **Physics substeps**: `physicsStepsPerSample` defaults to one and accepts
+  1..1000. Controls are held across those MuJoCo steps; the Plant sample
+  period is the MJCF timestep times the count. Disabled camera Rate
+  Transitions are bypassed so an unused camera rate does not force the
+  model back to a smaller base step. The 38-case state/example gate passes:
+  five substeps reproduce fine-step full states at control hits, clocks
+  advance correctly, and pause/reset and invalid-value checks pass.
+  Test discovery is now strict after an invalid test helper exposed the
+  runner's previous silent class-exclusion behavior.
 
 - **MuJoCo 3.12.0 -> 3.17.0 upgrade (2026-10-30)**: Windows, Linux x86_64,
   and Linux aarch64 SDKs are pinned to 3.17.0. All six MEX targets and the

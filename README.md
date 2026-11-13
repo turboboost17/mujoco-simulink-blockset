@@ -151,6 +151,15 @@ and no pre-reset frame leaks through. Waiting for an unfinished frame is
 bounded by the same 30 s rendering timeout. Generated targets retain their
 existing asynchronous, nonblocking camera behavior.
 
+**Physics steps per sample** accepts `1..1000` (default `1`). The Plant
+holds the control input for that many MuJoCo steps and reports outputs at
+`steps × MJCF timestep`; the physics timestep itself is unchanged. For
+example, five 2 ms physics steps give a 10 ms control period. Use that
+period (or an appropriate inherited step) for the model solver, and keep
+enabled camera rates compatible with it. Other faster blocks can still
+determine the model's base rate, so substeps do not promise an automatic
+wall-time speedup.
+
 ### Camera layout migration
 
 The raw Plant camera ports now pack each camera in upright MATLAB

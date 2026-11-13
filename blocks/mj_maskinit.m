@@ -38,6 +38,7 @@
 %  25: OFFSCREEN_SAMPLES_INDEX     - offscreenSamples (-1 = MJCF default)
 %  26: READBACK_MODE_INDEX         - readbackMode (Auto PBO / Direct)
 %  27: CAMERA_MODE_INDEX           - cameraMode (Synchronous / Pipelined)
+%  28: PHYSICS_STEPS_INDEX         - physicsStepsPerSample (1..1000)
 %
 % Simulation control / state options (Simulation Control tab):
 %   - timeOutOption:     'time' outport (MuJoCo d->time, drives ROS 2 /clock)
@@ -58,6 +59,13 @@ if exist('offscreenSamples', 'var')
     validateattributes(offscreenSamples, {'numeric'}, ...
         {'scalar', 'real', 'finite', 'integer', '>=', -1, '<=', double(intmax('int32'))}, ...
         'mj_maskinit', 'offscreenSamples');
+end
+stepsPerSample = 1;
+if exist('physicsStepsPerSample', 'var')
+    validateattributes(physicsStepsPerSample, {'numeric'}, ...
+        {'scalar', 'real', 'finite', 'integer', '>=', 1, '<=', 1000}, ...
+        'mj_maskinit', 'physicsStepsPerSample');
+    stepsPerSample = physicsStepsPerSample;
 end
 xmlFile = resolveXmlPath(xmlFile);
 mo = get_param(mjBlk,'MaskObject');
@@ -127,8 +135,10 @@ else
 end
 rgbOutputOption = strcmp(get_param(mjBlk, 'rgbOutOption'), 'on');
 if isempty(rgbFieldnames) || ~rgbOutputOption
+    set_param([mjBlk '/Rate Transition2'], 'Commented', 'through');
     replacer(mjBlk, 'rgb', 'simulink/Sinks/Terminator')
 else
+    set_param([mjBlk '/Rate Transition2'], 'Commented', 'off');
     outportName = 'rgb';
     replacer(mjBlk, outportName, 'simulink/Sinks/Out1');
     set_param([mjBlk, '/', outportName], "Port", num2str(portIndex));
@@ -147,8 +157,10 @@ end
 depthOutputOption = strcmp(get_param(mjBlk, 'depthOutOption'), 'on');
 
 if isempty(depthFieldnames) || ~depthOutputOption
+    set_param([mjBlk '/Rate Transition3'], 'Commented', 'through');
     replacer(mjBlk, 'depth', 'simulink/Sinks/Terminator')
 else
+    set_param([mjBlk '/Rate Transition3'], 'Commented', 'off');
     outportName = 'depth';
     replacer(mjBlk, 'depth', 'simulink/Sinks/Out1');
     set_param([mjBlk, '/', outportName], "Port", num2str(portIndex));
@@ -174,8 +186,10 @@ end
 segmentationOutputOption = strcmp(get_param(mjBlk, 'segmentationOutOption'), 'on');
 
 if isempty(segmentationFieldnames) || ~segmentationOutputOption
+    set_param([mjBlk '/Rate Transition1'], 'Commented', 'through');
     replacer(mjBlk, 'segment', 'simulink/Sinks/Terminator')
 else
+    set_param([mjBlk '/Rate Transition1'], 'Commented', 'off');
     outportName = 'segment';
     replacer(mjBlk, outportName, 'simulink/Sinks/Out1');
     set_param([mjBlk, '/', outportName], "Port", num2str(portIndex));
@@ -185,7 +199,7 @@ end
 
 
 %% Sample Time
-sampleTime = mj_xmlcache(@mj_sampletime, xmlFile);
+sampleTime = stepsPerSample * mj_xmlcache(@mj_sampletime, xmlFile);
 assignin('base','sampleTime', sampleTime);
 set_param(mjBlk, 'sampleTime', num2str(sampleTime));
 

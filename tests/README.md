@@ -6,6 +6,9 @@ Entry point:
     addpath('tests'); addpath('tests/utils'); addpath('tests/fixtures');
     results = runAllTests();
 
+Test classes use `t_*.m`. Discovery is strict: an invalid class or test
+parameter fails the run instead of silently excluding that class.
+
 ## Tag-based filtering
 
     runAllTests('Tags', {'Core'})              % fast smoke tests only
@@ -23,7 +26,9 @@ Entry point:
 - `BrickSdf`
 - `SimControlState` (includes two-camera keyframe/full-state initialization,
   initial pause, reset, repeated runs, None/Local/Global visualization, and
-  pipelined startup/reset while paused)
+  pipelined startup/reset while paused; physics-substep clock/state
+  equivalence and invalid-count checks)
+- `Responsiveness` (programmatic Simulink pause/continue/stop on a paced sample)
 - `Rendering`, `RenderOff`, `RGB`, `Depth`, `Seg`, `Combo`
 - `ImageLayout` (packed raw slices versus parser outputs, upright markers,
   mixed resolutions, perspective/orthographic metric depth, MSAA-off

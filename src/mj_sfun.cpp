@@ -57,6 +57,7 @@ typedef enum {
     OFFSCREEN_SAMPLES_INDEX,      // -1 uses MJCF, 0 disables offscreen MSAA
     READBACK_MODE_INDEX,          // Auto PBO or Direct mjr_readPixels
     CAMERA_MODE_INDEX,            // Synchronous or one-period Pipelined (MEX)
+    PHYSICS_STEPS_INDEX,          // physics updates per control sample (1..1000)
     PARAM_COUNT
 } paramIdx;
 
@@ -547,6 +548,15 @@ static void mdlStart(SimStruct *S)
         ssSetLocalErrorStatus(S, "Camera scheduling must be Synchronous or Pipelined.");
         return;
     }
+    const mxArray* stepsParam = ssGetSFcnParam(S, PHYSICS_STEPS_INDEX);
+    const double steps = mxIsNumeric(stepsParam) && !mxIsComplex(stepsParam) ?
+        mxGetScalar(stepsParam) : std::numeric_limits<double>::quiet_NaN();
+    if(mxGetNumberOfElements(stepsParam) != 1 || !std::isfinite(steps) ||
+        steps < 1 || steps > 1000 || std::floor(steps) != steps)
+    {
+        ssSetLocalErrorStatus(S, "Physics steps per sample must be an integer from 1 to 1000.");
+        return;
+    }
     /* 
         create a unique pointer to instance and assign to mi.
         Had to be done since the instance cannot be movied/copied to another address due to mutex.
@@ -561,6 +571,7 @@ static void mdlStart(SimStruct *S)
     sd.miInitMutex.unlock(); 
     sd.mi[miIndex]->offscreenSamples = static_cast<int>(samples);
     sd.mi[miIndex]->usePbo = readbackMode == "Auto";
+    sd.mi[miIndex]->physicsStepsPerSample = static_cast<int>(steps);
 #ifdef MATLAB_MEX_FILE
     sd.mi[miIndex]->pipelinedRender = cameraMode == "Pipelined";
 #else

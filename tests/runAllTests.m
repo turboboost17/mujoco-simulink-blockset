@@ -59,7 +59,17 @@ function results = runAllTests(varargin)
     import matlab.unittest.plugins.TestRunProgressPlugin
     import matlab.unittest.plugins.DiagnosticsOutputPlugin
 
-    suite = TestSuite.fromFolder(thisDir, 'IncludingSubfolders', false);
+    files = dir(fullfile(thisDir, 't_*.m'));
+    assert(~isempty(files), 'runAllTests:discovery', 'No regression test classes were found.');
+    suites = cell(1, numel(files));
+    for i = 1:numel(files)
+        [~, name] = fileparts(files(i).name);
+        testClass = meta.class.fromName(name);
+        assert(~isempty(testClass), 'runAllTests:discovery', ...
+            'Cannot load regression test class %s.', name);
+        suites{i} = TestSuite.fromClass(testClass);
+    end
+    suite = [suites{:}];
     if ~any(strcmp(opts.Tags, 'Performance'))
         suite = suite.selectIf(~HasTag('Performance'));
     end
