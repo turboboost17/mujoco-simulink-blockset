@@ -1046,7 +1046,7 @@ static void mdlOutputs(SimStruct *S, int_T tid)
     }
 
     auto &miTemp = sd.mi[miIndex]; 
-    bool restartCameraPipeline = false;
+    [[maybe_unused]] bool restartCameraPipeline = false;
 
     // INITIAL STATE / RESET (applied before outputs so they reflect the new state in this step)
     {
