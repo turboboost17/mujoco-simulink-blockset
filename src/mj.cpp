@@ -742,7 +742,20 @@ guiErrCodes MujocoGUI::initInThread(offscreenSize *offSize, bool stopAtOffScreen
 
     // upload GPU assets
     mjv_makeScene(sceneAssetModel->get_m(), &scn, 2000);
-    mjr_makeContext(sceneAssetModel->get_m(), &con, mjFONTSCALE_100);
+    std::unique_ptr<mjModel, decltype(&mj_deleteModel)> renderModel(nullptr, mj_deleteModel);
+    if(target == MJ_OFFSCREEN && sceneAssetModel->offscreenSamples >= 0)
+    {
+        renderModel.reset(mj_copyModel(nullptr, sceneAssetModel->get_m()));
+        if(!renderModel)
+        {
+            mjv_freeScene(&scn);
+            glfwDestroyWindow(window);
+            exited = true;
+            return RGBD_BUFFER_ALLOC_FAILED;
+        }
+        renderModel->vis.quality.offsamples = sceneAssetModel->offscreenSamples;
+    }
+    mjr_makeContext(renderModel ? renderModel.get() : sceneAssetModel->get_m(), &con, mjFONTSCALE_100);
     con.readDepthMap = mjDEPTH_ZERONEAR;
 
     // Set target for the current context and verify the same

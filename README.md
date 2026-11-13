@@ -124,6 +124,13 @@ Sensors are output as a Simulink Bus.
 RGB and Depth buffers from cameras are output as vectors. These can be decoded to Simulink image/matrix using the RGB and Depth Parser blocks.  This version supports orthographic depth cameras with accurate depth measurements from inside the Depth Parser blocks.  Depth is linearized to metres in the render worker using the selected MJCF
 camera's perspective or orthographic projection automatically.
 
+The Plant's **Offscreen MSAA samples** option uses the MJCF `offsamples`
+setting at `-1` (default). Set it to `0` to disable multisampling for
+segmentation/depth-heavy workloads. MSAA costs a resolve and can blend
+segmentation edge colours into invalid object IDs. Positive requests are
+subject to the GPU's supported sample count. This option does not change
+the GUI's MSAA setting or the physics model.
+
 ### Camera layout migration
 
 The raw Plant camera ports now pack each camera in upright MATLAB

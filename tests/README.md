@@ -25,7 +25,8 @@ Entry point:
   initial pause, reset, repeated runs, and None/Local/Global visualization)
 - `Rendering`, `RenderOff`, `RGB`, `Depth`, `Seg`, `Combo`
 - `ImageLayout` (packed raw slices versus parser outputs, upright markers,
-  mixed resolutions, and perspective/orthographic metric depth)
+  mixed resolutions, perspective/orthographic metric depth, MSAA-off
+  segmentation IDs and invalid MSAA parameter rejection)
 - `Examples`, `Gen3` (the Kinova Gen3 + Robotiq 2F-85 pick example), `ROS2`
   (needs ROS Toolbox but no ROS 2 host)
 - `ROS2WSL`, `ROS2Linux`, `ROS2Runtime`, `ROS2PiRuntime`

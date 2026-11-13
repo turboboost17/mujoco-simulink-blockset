@@ -35,6 +35,7 @@
 %  22: RESET_IN_OPTION_INDEX       - resetInOn (0/1)
 %  23: KEY_STATE_LENGTH_INDEX      - keyStateLength
 %  24: FULL_STATE_LENGTH_INDEX     - fullStateLength
+%  25: OFFSCREEN_SAMPLES_INDEX     - offscreenSamples (-1 = MJCF default)
 %
 % Simulation control / state options (Simulation Control tab):
 %   - timeOutOption:     'time' outport (MuJoCo d->time, drives ROS 2 /clock)
@@ -51,6 +52,11 @@
 % which deletes any lines connected to it in the parent model.
 %
 mjBlk = gcb;
+if exist('offscreenSamples', 'var')
+    validateattributes(offscreenSamples, {'numeric'}, ...
+        {'scalar', 'real', 'finite', 'integer', '>=', -1, '<=', double(intmax('int32'))}, ...
+        'mj_maskinit', 'offscreenSamples');
+end
 xmlFile = resolveXmlPath(xmlFile);
 mo = get_param(mjBlk,'MaskObject');
 %% Sensor Bus Config

@@ -45,6 +45,13 @@ Git release tags use `M.m.p.r`: `M.m.p` is the bundled MuJoCo version and
   gate passed without changing image baselines; an independent-pose fixture
   also passes for perspective and orthographic cameras. Mixed-resolution
   parsed execution is 42.08 ms/sample (three-run median).
+- **Offscreen MSAA option**: the Plant exposes `offscreenSamples` (`-1`
+  inherits MJCF, `0` disables MSAA); positive requests remain subject to
+  GPU support. A temporary rendering-model copy configures the offscreen
+  context without changing physics or GUI settings. Invalid values raise
+  an explicit parameter error. The fresh-process brick/example/layout/state
+  gate passed 38/38; MSAA-off coverage uses an MJCF requesting four samples
+  and checks unblended segmentation IDs and metric depth.
 
 - **MuJoCo 3.12.0 -> 3.17.0 upgrade (2026-10-30)**: Windows, Linux x86_64,
   and Linux aarch64 SDKs are pinned to 3.17.0. All six MEX targets and the

@@ -13,6 +13,8 @@
 #include <algorithm>
 #include <codecvt>
 #include <locale>
+#include <cmath>
+#include <limits>
 #ifdef __linux__
 #include <unistd.h>
 #include <linux/limits.h>
@@ -52,6 +54,7 @@ typedef enum {
     RESET_IN_OPTION_INDEX,        // 0/1 - expose reset input (rising edge)
     KEY_STATE_LENGTH_INDEX,       // mj_stateSize(KEYFRAME_STATE_SIG)
     FULL_STATE_LENGTH_INDEX,      // mj_stateSize(mjSTATE_INTEGRATION)
+    OFFSCREEN_SAMPLES_INDEX,      // -1 uses MJCF, 0 disables offscreen MSAA
     PARAM_COUNT
 } paramIdx;
 
@@ -521,6 +524,15 @@ static void mdlStart(SimStruct *S)
     {
         return;
     }
+    const mxArray* samplesParam = ssGetSFcnParam(S, OFFSCREEN_SAMPLES_INDEX);
+    const double samples = mxIsNumeric(samplesParam) && !mxIsComplex(samplesParam) ?
+        mxGetScalar(samplesParam) : std::numeric_limits<double>::quiet_NaN();
+    if(mxGetNumberOfElements(samplesParam) != 1 || !std::isfinite(samples) ||
+        samples < -1 || samples > std::numeric_limits<int>::max() || std::floor(samples) != samples)
+    {
+        ssSetLocalErrorStatus(S, "Offscreen MSAA samples must be an integer >= -1 (-1 uses the MJCF default).");
+        return;
+    }
     /* 
         create a unique pointer to instance and assign to mi.
         Had to be done since the instance cannot be movied/copied to another address due to mutex.
@@ -533,6 +545,7 @@ static void mdlStart(SimStruct *S)
         int miIndex = sd.mi.size()-1;
         // mi will not be reduced or reordered, so mutex can be unlocked.
     sd.miInitMutex.unlock(); 
+    sd.mi[miIndex]->offscreenSamples = static_cast<int>(samples);
 
     // Decide camera path upfront. On headless targets (Pi/remote ROS2),
     // disabling all image outputs should avoid any offscreen GL init work.

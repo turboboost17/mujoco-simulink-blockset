@@ -136,6 +136,7 @@ public:
     bool renderRGB = true;
     bool renderDepth = true;
     bool renderSeg = true;
+    int offscreenSamples = -1;
 
     void step(std::vector<double> u);
     std::vector<double> getSensor(unsigned index);

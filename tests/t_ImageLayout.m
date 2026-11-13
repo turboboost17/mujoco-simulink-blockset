@@ -1,6 +1,7 @@
 classdef t_ImageLayout < matlab.unittest.TestCase
     properties (TestParameter)
         Projection = {'perspective', 'orthographic'}
+        InvalidSamples = {'-2', '1.5', 'NaN'}
     end
 
     methods (TestClassSetup)
@@ -63,6 +64,33 @@ classdef t_ImageLayout < matlab.unittest.TestCase
             testCase.verifyEqual(numel(rgb), 5);
             testCase.verifyEqual(numel(depth), 5);
         end
+
+        function disablingMsaaPreservesSegmentationIds(testCase)
+            folder = testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture).Folder;
+            xml = fullfile(folder, 'no_msaa.xml');
+            writeScene(xml, 'perspective', 4);
+            [model, plant] = testCase.makeModel(xml);
+            set_param(plant, 'offscreenSamples', '0');
+            [~, ~, bus] = mj_initbus(xml, [72 96], [48 64]);
+            [cameras, ~] = mj_buselements(bus);
+            addImageLogs(model, plant, cameras);
+            out = sim(model, 'StopTime', '0.01');
+            labels = unique(reshape(out.seg1, [], 3), 'rows');
+            testCase.verifyEqual(size(labels, 1), 2, ...
+                'With MSAA off only the floor and red-box IDs should be present.');
+            testCase.verifyEqual(double(median(out.depth1(:))), 3, 'AbsTol', 1e-3);
+        end
+
+        function invalidMsaaValuesAreRejected(testCase, InvalidSamples)
+            folder = testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture).Folder;
+            xml = fullfile(folder, 'invalid_msaa.xml');
+            writeScene(xml, 'perspective');
+            [model, plant] = testCase.makeModel(xml);
+            message = optionError(model, plant, InvalidSamples);
+            testCase.verifySubstring(message, 'offscreenSamples');
+        end
     end
 
     methods (Access = private)
@@ -88,13 +116,16 @@ classdef t_ImageLayout < matlab.unittest.TestCase
     end
 end
 
-function writeScene(file, projection)
+function writeScene(file, projection, samples)
+if nargin < 3
+    samples = 0;
+end
 ortho = '';
 if strcmp(projection, 'orthographic')
     ortho = ' projection="orthographic" fovy="3"';
 end
 text = ['<mujoco><option timestep="0.01"/><visual><headlight active="1"/>' ...
-    '<quality offsamples="0"/></visual><worldbody>' ...
+    sprintf('<quality offsamples="%d"/>', samples) '</visual><worldbody>' ...
     '<geom name="floor" type="plane" size="5 5 0.1" rgba="0.7 0.7 0.7 1"/>' ...
     '<geom name="red" type="box" pos="-0.5 0.5 0.15" size="0.2 0.2 0.15" rgba="1 0 0 1"/>' ...
     '<camera name="front" pos="0 0 3"' ortho '/>' ...
@@ -147,4 +178,14 @@ end
 function vector = lastVector(data, width)
 vector = reshape(data, width, []);
 vector = vector(:, end);
+end
+
+function message = optionError(model, plant, value)
+message = '';
+try
+    set_param(plant, 'offscreenSamples', value);
+    set_param(model, 'SimulationCommand', 'update');
+catch exception
+    message = getReport(exception, 'extended', 'hyperlinks', 'off');
+end
 end
