@@ -3,7 +3,7 @@ function info = build_gen3_robotiq_example(varargin)
 %   info = build_gen3_robotiq_example() runs generate_mujoco_from_xacro_workspace
 %   on gen3_robotiq_2f85.urdf.xacro (this folder) against the vendored
 %   kortex_description fixture in tests/fixtures/gen3_robotiq_ros2. It then
-%   replaces gen3_robotiq_2f85.xml, meshes/ and the licence copies in this
+%   replaces gen3_robotiq_2f85.xml, meshes/ and the license copies in this
 %   folder with the portable result. Only meshes referenced by the MJCF are
 %   kept.
 %

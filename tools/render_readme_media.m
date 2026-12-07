@@ -115,7 +115,7 @@ small = zeros([outSize 3 n], 'uint8');
 for i = 1:n
     small(:, :, :, i) = areaResize(video(:, :, :, i), outSize);
 end
-% One palette for the whole loop avoids colour flicker between frames.
+% One palette for the whole loop avoids color flicker between frames.
 sample = reshape(permute(small(:, :, :, 1:4:end), [1 4 2 3]), [], outSize(2), 3);
 [~, map] = rgb2ind(sample, 255, 'nodither');
 for i = 1:n

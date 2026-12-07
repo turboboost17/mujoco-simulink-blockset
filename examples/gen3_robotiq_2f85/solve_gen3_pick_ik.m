@@ -7,8 +7,8 @@ function pick = solve_gen3_pick_ik(varargin)
 %   waypoint struct with the same layout and timing.
 %
 %   The gripper approaches with tool_frame z pointing down and closes along
-%   world x. Heights refer to the centre of the finger pads with the gripper
-%   open. The pad centres sit 0.0196 m beyond tool_frame along its z axis
+%   world x. Heights refer to the center of the finger pads with the gripper
+%   open. The pad centers sit 0.0196 m beyond tool_frame along its z axis
 %   (measured on the rq_*_finger_pad geoms in MuJoCo). Closing on the 4 cm
 %   cube lowers them by about 1 cm, so the default grasp height of 0.04 m
 %   holds the cube near its middle and keeps the pads clear of the table.
@@ -17,7 +17,7 @@ function pick = solve_gen3_pick_ik(varargin)
 %     'Robot'   rigidBodyTree of the portable URDF (DataFormat 'row'); skips
 %               the rebuild.
 %     'CubeXY'  cube position on the table in m (default [0.5 0]).
-%     'AboveZ', 'GraspZ', 'LiftZ'  pad-centre heights in m
+%     'AboveZ', 'GraspZ', 'LiftZ'  pad-center heights in m
 %               (defaults 0.14, 0.04, 0.19).
 %
 %   See also gen3_pick_waypoints, build_gen3_robotiq_example,
@@ -58,7 +58,7 @@ for k = 1:3
     [q, sol] = ik('tool_frame', T, ones(1, 6), seed);
     if ~strcmp(sol.Status, 'success')
         error('solve_gen3_pick_ik:noSolution', ...
-            'No IK solution for a pad-centre height of %.3f m (%s).', heights(k), sol.Status);
+            'No IK solution for a pad-center height of %.3f m (%s).', heights(k), sol.Status);
     end
     poses(k, :) = q(1:7);
     seed = q;

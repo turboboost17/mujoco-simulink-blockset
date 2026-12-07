@@ -54,7 +54,7 @@ function mj_segmentation_video(vidData, labelSource, outputFile, opts)
     % === Build colormap: all colors assigned once up front ===
     %   Index 1 = background (white)
     %   Index 2 = floor/world (black)
-    %   Index 3 = fallback/unknown (grey)
+    %   Index 3 = fallback/unknown (gray)
     %   Index 4+ = one per unique name
     cmap = zeros(3, 3);
     cmap(1,:) = double(opts.BackgroundColor) / 255;

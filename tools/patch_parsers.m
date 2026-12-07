@@ -36,7 +36,7 @@ function patch_parsers(libPath)
     projection = depthMask.getParameter('orthographic_enable');
     projection.Visible = 'off';
     projection.Enabled = 'off';
-    depthMask.Description = ['Depth is in metres. The render worker uses the ' ...
+    depthMask.Description = ['Depth is in meters. The render worker uses the ' ...
         'selected MJCF camera projection automatically; no parser conversion is needed.'];
     plantConverter = [libName '/MuJoCo Plant/OpenGL Depth conversion'];
     if getSimulinkBlockHandle(plantConverter) > 0

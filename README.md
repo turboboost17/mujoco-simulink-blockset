@@ -121,7 +121,7 @@ Inputs can either be a Simulink Bus or a vector.
 
 Sensors are output as a Simulink Bus.
 
-RGB and Depth buffers from cameras are output as vectors. These can be decoded to Simulink image/matrix using the RGB and Depth Parser blocks.  This version supports orthographic depth cameras with accurate depth measurements from inside the Depth Parser blocks.  Depth is linearized to metres in the render worker using the selected MJCF
+RGB and Depth buffers from cameras are output as vectors. These can be decoded to Simulink image/matrix using the RGB and Depth Parser blocks.  This version supports orthographic depth cameras with accurate depth measurements from inside the Depth Parser blocks.  Depth is linearized to meters in the render worker using the selected MJCF
 camera's perspective or orthographic projection automatically.
 
 The shipped plant still uses MuJoCo's classic OpenGL renderer
@@ -142,7 +142,7 @@ keeps classic OpenGL as the production default.
 The Plant's **Offscreen MSAA samples** option uses the MJCF `offsamples`
 setting at `-1` (default). Set it to `0` to disable multisampling for
 segmentation/depth-heavy workloads. MSAA costs a resolve and can blend
-segmentation edge colours into invalid object IDs. Positive requests are
+segmentation edge colors into invalid object IDs. Positive requests are
 subject to the GPU's supported sample count. This option does not change
 the GUI's MSAA setting or the physics model.
 
@@ -194,7 +194,7 @@ pixel packing and should not be used for throughput comparisons.
 
 ![Wrist camera of mj_gen3_robotiq above the cube: RGB, depth and segmentation images side by side](images/camera_modes.png)
 
-*The `mj_gen3_robotiq` wrist camera at 640×360: RGB, depth (turbo colour map, near is blue) and segmentation (one colour per label).*
+*The `mj_gen3_robotiq` wrist camera at 640×360: RGB, depth (turbo color map, near is blue) and segmentation (one color per label).*
 *Resolution changes — global `<global offwidth/offheight>`, MJCF per-camera `<camera resolution="W H">`, or the per-camera mask-driven `camWidth`/`camHeight` — now propagate to the RGB and Depth Parser blocks automatically via `mj_parser_maskinit.m`. Restarting MATLAB or manually clearing the workspace bus definitions is no longer required.*
 
 ### Simulation Control and State I/O
@@ -395,7 +395,7 @@ Settings that matter, roughly in order of impact:
   where that latency is acceptable.
 - **Offscreen MSAA.** For segmentation- or depth-heavy setups, set
   `offscreenSamples` to `0`. Multisampling adds a resolve step and can blend
-  segmentation colours. This was not separately timed here.
+  segmentation colors. This was not separately timed here.
 - **Visualization.** Use `None` for headless batch runs. A `Local` window
   shares the GPU with offscreen rendering; in one run it added about 2.5
   ms/sample at 320x240, and in another it added nothing measurable.
@@ -496,4 +496,4 @@ MuJoCo and GLFW libraries are dynamically linked against the S-Function and are 
 
 UR5e MJCF XML from [MuJoCo Menagerie](https://github.com/deepmind/mujoco_menagerie/tree/main/universal_robots_ur5e) was used for creating demo videos.
 
-The `mj_gen3_robotiq` example uses the Kinova Gen3 description and meshes from [Kinovarobotics/ros_kortex](https://github.com/Kinovarobotics/ros_kortex) (BSD, Copyright (c) 2018 Kinova inc.) and the Robotiq 2F-85 description and meshes from [ros-industrial/robotiq](https://github.com/ros-industrial/robotiq) (BSD, Copyright (c) 2013 ROS-Industrial). The licences are in [`examples/gen3_robotiq_2f85`](examples/gen3_robotiq_2f85/README.md).
+The `mj_gen3_robotiq` example uses the Kinova Gen3 description and meshes from [Kinovarobotics/ros_kortex](https://github.com/Kinovarobotics/ros_kortex) (BSD, Copyright (c) 2018 Kinova inc.) and the Robotiq 2F-85 description and meshes from [ros-industrial/robotiq](https://github.com/ros-industrial/robotiq) (BSD, Copyright (c) 2013 ROS-Industrial). The licenses are in [`examples/gen3_robotiq_2f85`](examples/gen3_robotiq_2f85/README.md).

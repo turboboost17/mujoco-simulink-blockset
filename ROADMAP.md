@@ -113,7 +113,7 @@ Git release tags use `M.m.p.r`: `M.m.p` is the bundled MuJoCo version and
   panel was their pre-packing vertical mirror. `t_ImageLayout` now asserts
   that an asymmetric near-field marker occupies the same upper-left region in
   RGB and metric depth. The montage still uses 98th-percentile depth clipping
-  and the `turbo` colour map.
+  and the `turbo` color map.
 
 - **MuJoCo 3.12.0 -> 3.17.0 upgrade (2026-10-30)**: Windows, Linux x86_64,
   and Linux aarch64 SDKs are pinned to 3.17.0. All six MEX targets and the
@@ -312,7 +312,7 @@ and classic renderer independent of Python, JAX and controller dependencies.
    [DAQP](https://github.com/darnstrom/daqp),
    [ProxQP](https://github.com/Simple-Robotics/proxsuite), or
    [OSQP](https://github.com/osqp/osqp).
-   Review the exact version's licence, transitive dependencies, generated
+   Review the exact version's license, transitive dependencies, generated
    code and target support before selection; avoid an LGPL dependency.
    Treat 1 kHz as a target to measure, not a portable promise. Exercise
    joint/torque limits, task consistency, singularities, constraint
