@@ -112,6 +112,13 @@
         },
         {
             "name": "mujoco",
+            "arch": "win64",
+            "version": "4.1.0",
+            "downloadLink": "https://github.com/google-deepmind/mujoco/releases/download/4.1.0/mujoco-4.1.0-windows-x86_64.zip",
+            "sha256": "1c5c6ec5da048e242082ea794e92fc52fe4bb0e90f4cf474407b233edc52e748"
+        },
+        {
+            "name": "mujoco",
             "arch": "glnxa64",
             "version": "3.7.0",
             "downloadLink": "https://github.com/google-deepmind/mujoco/releases/download/3.7.0/mujoco-3.7.0-linux-x86_64.tar.gz"
@@ -144,6 +151,13 @@
         },
         {
             "name": "mujoco",
+            "arch": "glnxa64",
+            "version": "4.1.0",
+            "downloadLink": "https://github.com/google-deepmind/mujoco/releases/download/4.1.0/mujoco-4.1.0-linux-x86_64.tar.gz",
+            "sha256": "37ccefc17bbd880239337c1a51622140b19287769130acb619ceccf921eae8a7"
+        },
+        {
+            "name": "mujoco",
             "arch": "linux-x86_64",
             "version": "3.7.0",
             "downloadLink": "https://github.com/google-deepmind/mujoco/releases/download/3.7.0/mujoco-3.7.0-linux-x86_64.tar.gz"
@@ -173,6 +187,13 @@
             "version": "4.0.0",
             "downloadLink": "https://github.com/google-deepmind/mujoco/releases/download/4.0.0/mujoco-4.0.0-linux-x86_64.tar.gz",
             "sha256": "3d5d2d96b6d286b758c75198aa7862590c960256626d3aac53ac5721b0a697f3"
+        },
+        {
+            "name": "mujoco",
+            "arch": "linux-x86_64",
+            "version": "4.1.0",
+            "downloadLink": "https://github.com/google-deepmind/mujoco/releases/download/4.1.0/mujoco-4.1.0-linux-x86_64.tar.gz",
+            "sha256": "37ccefc17bbd880239337c1a51622140b19287769130acb619ceccf921eae8a7"
         },
         {
             "name": "mujoco",
@@ -205,6 +226,13 @@
             "version": "4.0.0",
             "downloadLink": "https://github.com/google-deepmind/mujoco/releases/download/4.0.0/mujoco-4.0.0-linux-aarch64.tar.gz",
             "sha256": "479cc07d8a8d1cc77a64dbc477a0e3b08b2caefcee293f137a050e71717163b2"
+        },
+        {
+            "name": "mujoco",
+            "arch": "linux-aarch64",
+            "version": "4.1.0",
+            "downloadLink": "https://github.com/google-deepmind/mujoco/releases/download/4.1.0/mujoco-4.1.0-linux-aarch64.tar.gz",
+            "sha256": "622b605b48805efc24ddc536d5e4bddcd555840290823f96e0ae5070c213b2af"
         },
         {
             "name": "glfw",

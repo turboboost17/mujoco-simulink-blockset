@@ -12,7 +12,7 @@ arguments
     target {mustBeMember(target, {'', 'ros2'})} = ''
 end
 
-MJ_VER = '4.0.0';
+MJ_VER = '4.1.0';
 GLFW_VER = '3.3.7';
 urlsList = fileread("tools/links.json");
 blockPath = './blocks/';
@@ -172,6 +172,10 @@ localBuildBrickSdfPlugin();
             return;
         end
 
+        originalPath = getenv('PATH');
+        restorePath = onCleanup(@() setenv('PATH', originalPath));
+        setenv('PATH', localCleanPath(originalPath));
+
         disp(' ')
         disp("=== Building parametric brick SDF plugin ===");
         try
@@ -228,26 +232,17 @@ localBuildBrickSdfPlugin();
             error('mujoco:install:unknownExtension', ...
                 'Unknown extension %s. Unable to extract archive.', ext);
         end
-        downloadFile = fullfile(libraryFolder, strcat('download_', arch, ext));
+        downloadFile = fullfile(libraryFolder, sprintf( ...
+            'download_%s_%s_%s%s', name, version, arch, ext));
         if ~isfolder(libraryFolder)
             mkdir(libraryFolder);
         end
-        websave(downloadFile, downloadLink);
-        if ~isempty(expectedSha256)
-            actualSha256 = fileSha256(downloadFile);
-            if ~strcmp(actualSha256, expectedSha256)
-                delete(downloadFile);
-                error('mujoco:install:checksumMismatch', ...
-                    'SHA-256 mismatch for %s\n  expected %s\n  actual   %s', ...
-                    downloadLink, expectedSha256, actualSha256);
-            end
-            disp("SHA-256 verified: " + actualSha256);
-        end
+        downloadVerifiedArchive(downloadFile, downloadLink, expectedSha256);
         keepPlaceholder = isfile(fullfile(downloadfolder, '.gitkeep'));
         if isfolder(downloadfolder)
             disp(' ')
             disp('folder exists already. it will be replaced');
-            rmdir(downloadfolder, 's');
+            replaceLockedFolder(downloadfolder);
         end
         if strcmp(ext, '.zip')
             unzip(downloadFile, downloadfolder);
@@ -264,6 +259,102 @@ localBuildBrickSdfPlugin();
         disp(name + " downloaded and extracted to this path:");
         disp(downloadfolder)
     end
+end
+
+function pathOut = localCleanPath(pathIn)
+%LOCALCLEANPATH Remove empty/duplicate entries without changing OS PATH.
+separator = ';';
+if isunix
+    separator = ':';
+end
+entries = strsplit(char(pathIn), separator);
+entries = entries(~cellfun(@isempty, entries));
+pathOut = strjoin(unique(entries, 'stable'), separator);
+end
+
+function downloadVerifiedArchive(downloadFile, downloadLink, expectedSha256)
+%DOWNLOADVERIFIEDARCHIVE Reuse a verified cache or download with retries.
+%
+% MATLAB's default websave timeout is only five seconds. A slow DNS response
+% can therefore fail before transfer starts. Keep the archive path stable so
+% interrupted installs can resume, but reuse it only when the pinned digest is
+% available and matches.
+if isfile(downloadFile) && ~isempty(expectedSha256)
+    cachedSha256 = fileSha256(downloadFile);
+    if strcmp(cachedSha256, expectedSha256)
+        disp("Using verified download cache: " + downloadFile);
+        return
+    end
+    warning('mujoco:install:cacheChecksumMismatch', ...
+        ['Cached archive does not match its pinned SHA-256 and will be replaced.\n' ...
+         '  file %s'], downloadFile);
+    delete(downloadFile);
+end
+
+maxAttempts = 3;
+timeoutSeconds = 120;
+for attempt = 1:maxAttempts
+    try
+        options = weboptions('Timeout', timeoutSeconds);
+        websave(downloadFile, downloadLink, options);
+        break;
+    catch downloadError
+        if isfile(downloadFile)
+            delete(downloadFile);
+        end
+        if attempt == maxAttempts
+            error('mujoco:install:downloadFailed', ...
+                ['Could not download %s after %d attempts with a %d second timeout.\n' ...
+                 'Last error: %s'], downloadLink, maxAttempts, timeoutSeconds, ...
+                downloadError.message);
+        end
+        warning('mujoco:install:downloadRetry', ...
+            ['Download attempt %d/%d failed; retrying in %d second(s).\n' ...
+             '  URL: %s\n  Error: %s'], ...
+            attempt, maxAttempts, 2^attempt, downloadLink, downloadError.message);
+        pause(2^attempt);
+    end
+end
+
+if ~isempty(expectedSha256)
+    actualSha256 = fileSha256(downloadFile);
+    if ~strcmp(actualSha256, expectedSha256)
+        delete(downloadFile);
+        error('mujoco:install:checksumMismatch', ...
+            'SHA-256 mismatch for %s\n  expected %s\n  actual   %s', ...
+            downloadLink, expectedSha256, actualSha256);
+    end
+    disp("SHA-256 verified: " + actualSha256);
+end
+end
+
+function replaceLockedFolder(folder)
+%REPLACELOCKEDFOLDER Remove or defer cleanup of an installed SDK directory.
+%
+% On Windows, plugin DLLs can stay mapped in another MATLAB process and make
+% recursive deletion fail. Windows can still rename the directory containing
+% a mapped file, so preserve the old SDK under a unique ignored name and let
+% the next SDK extract into a clean destination.
+folder = char(folder);
+try
+    rmdir(folder, 's');
+catch removalError
+    stamp = char(datetime('now', 'Format', 'yyyyMMdd_HHmmss_SSS'));
+    oldFolder = sprintf('%s.old_%s', folder, stamp);
+    try
+        movefile(folder, oldFolder, 'f');
+    catch moveError
+        error('mujoco:install:sdkLocked', ...
+            ['Could not remove or move the existing SDK directory: %s\n' ...
+             'Close MATLAB/Simulink sessions using its DLLs or remove the folder, then retry.\n' ...
+             'Removal error: %s\nMove error: %s'], ...
+            folder, removalError.message, moveError.message);
+    end
+    warning('mujoco:install:deferredCleanup', ...
+        ['Existing SDK directory was moved aside because some files are in use: %s\n' ...
+         'It is safe to delete this ignored .old_ directory after all MATLAB sessions close.'], ...
+        oldFolder);
+end
 end
 
 function ensureLinuxLibmujocoSymlink(libDir, mjVer)
@@ -361,9 +452,15 @@ function safeCopyDll(srcFile, destDir)
 % aside with a unique .old_* suffix, then copy the new file into place.
 % The .old_* file is harmless and ignored by .gitignore; it can be
 % removed after all MATLAB sessions release the mex.
+    srcFile = char(srcFile);
+    destDir = char(destDir);
     [~, name, ext] = fileparts(srcFile);
     destFile = fullfile(destDir, [name, ext]);
     if isfile(destFile)
+        if strcmp(fileSha256(char(srcFile)), fileSha256(char(destFile)))
+            disp("Runtime DLL already matches: " + destFile);
+            return
+        end
         stamp = char(datetime('now', 'Format', 'yyyyMMdd_HHmmss_SSS'));
         oldFile = [destFile, '.old_', stamp];
         try
@@ -375,7 +472,17 @@ function safeCopyDll(srcFile, destDir)
                  'Original error: %s'], destFile, ME.message);
         end
     end
-    copyfile(srcFile, destDir, 'f');
+    try
+        copyfile(srcFile, destDir, 'f');
+    catch copyError
+        if isfile(char(destFile))
+            if strcmp(fileSha256(char(srcFile)), fileSha256(char(destFile)))
+                disp("Runtime DLL is locked but already matches: " + destFile);
+                return
+            end
+        end
+        rethrow(copyError);
+    end
 end
 
 function hex = fileSha256(file)

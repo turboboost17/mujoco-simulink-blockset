@@ -47,6 +47,12 @@ classdef t_ImageLayout < matlab.unittest.TestCase
             testCase.assertNotEmpty(rows, 'Red orientation marker was not visible.');
             testCase.verifyLessThan(mean(rows), size(rgb1, 1)/2);
             testCase.verifyLessThan(mean(cols), size(rgb1, 2)/2);
+            [depthRows, depthCols] = find(depth1 < 2.9);
+            testCase.assertNotEmpty(depthRows, 'Near-field depth marker was not visible.');
+            testCase.verifyLessThan(mean(depthRows), size(depth1, 1)/2, ...
+                'Depth image is vertically inverted relative to RGB.');
+            testCase.verifyLessThan(mean(depthCols), size(depth1, 2)/2, ...
+                'Depth image is horizontally inverted relative to RGB.');
             [~, otherCols] = find(double(rgb2(:, :, 1)) > double(rgb2(:, :, 2)) + 30 & ...
                 double(rgb2(:, :, 1)) > double(rgb2(:, :, 3)) + 30);
             testCase.assertNotEmpty(otherCols);

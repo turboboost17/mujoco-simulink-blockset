@@ -12,6 +12,11 @@ Git release tags use `M.m.p.r`: `M.m.p` is the bundled MuJoCo version and
 
 ## Current baseline
 
+- **MuJoCo 4.1.0 target**: official Windows x86_64, Linux x86_64 and Linux
+  aarch64 archives are SHA-256 pinned. All C/C++ translation units compile
+  against the 4.1 headers, including the S-function and helper MEX sources.
+  Classic OpenGL remains the production renderer; MuJoCo Studio/Filament is
+  evaluated separately rather than treated as a drop-in `mjr_` replacement.
 - **MuJoCo 4.0.0 upgrade (2026-11-11)**: matching Windows, Linux x86_64
   and aarch64 SDKs are SHA-256 verified; all six MEX targets and the brick
   plugin are rebuilt. See the 4.0 upgrade notes for local/WSL/Pi evidence,
@@ -103,11 +108,12 @@ Git release tags use `M.m.p.r`: `M.m.p` is the bundled MuJoCo version and
 - **README media (D10)**: re-rendered with the current renderer. GIF and MP4
   are pixel-equivalent to the committed files (mean differences 0.04 and
   0.04 intensity levels); the gen3 diagram is identical. `camera_modes.png`
-  shows the same RGB and segmentation panels, but its depth panel has a
-  different colour normalisation, so it was not replaced. Depth values
-  themselves are checked analytically (flat floor at 3 m in both projections
-  in `t_ImageLayout`). Open item: confirm the montage's depth clipping/colour
-  mapping before refreshing that image.
+  was re-rendered after native upright image packing landed: RGB and
+  segmentation were pixel-identical, while the previously committed depth
+  panel was their pre-packing vertical mirror. `t_ImageLayout` now asserts
+  that an asymmetric near-field marker occupies the same upper-left region in
+  RGB and metric depth. The montage still uses 98th-percentile depth clipping
+  and the `turbo` colour map.
 
 - **MuJoCo 3.12.0 -> 3.17.0 upgrade (2026-10-30)**: Windows, Linux x86_64,
   and Linux aarch64 SDKs are pinned to 3.17.0. All six MEX targets and the
@@ -220,7 +226,13 @@ environment is present.
 
 ### Environment / supply chain
 
-- **MuJoCo 4.0.0**: current target. Keep `multiccd` A/B checks from 3.8;
+- **MuJoCo 4.1.0**: current target. It adds faster CPU kernels, global
+  contact-parameter mixing, new camera fisheye/distortion support, Filament
+  appearance corrections and an orthographic free/tracking-camera change.
+  The shipped code does not use the removed contact-H, cone-Hessian argument
+  or per-geom/per-flex `solmix` APIs. Rebuild every MEX/plugin/generated target
+  and rerun the behavior/media baselines before release.
+- **MuJoCo 4.0.0**: previous validated target. Keep `multiccd` A/B checks from 3.8;
   additionally review nonzero `gap`, free-body `implicitfast`, DC motors,
   custom texture assets, finite textured primitives, and mocap contact/raycast
   behavior when those features appear in user models. Since 3.12.0.1 the
@@ -349,6 +361,56 @@ Related simulation-control follow-ups:
   batched `mjx.Model`/`mjx.Data` arrays where possible. Avoid randomizing MJX
   structural numpy fields inside a tight loop because those force recompilation.
   This fits naturally with the future batch-rendering sidecar above.
+
+## MuJoCo 4.1 Upgrade Notes
+
+Target: MuJoCo 4.1.0, released 2026-12-01; planned blockset release
+`4.1.0.0`. The three supported binary archives (Windows x86_64, Linux
+x86_64 and Linux aarch64) are pinned in `tools/links.json` and verified by
+SHA-256 before extraction. MuJoCo 4.1 includes the Studio executable,
+Filament headers and assets, but the official Windows `mujoco.dll` does not
+export the `mjrf_*` Filament API. The prebuilt Studio application therefore
+does not make Filament directly linkable from this MEX build; a C++ Filament
+integration would require a separate MuJoCo source build or an
+external-process bridge.
+
+The blockset's graphics path remains `GLFW + mjrContext + mjr_render +
+mjr_readPixels` with an optional classic-OpenGL PBO readback. It does not run
+MuJoCo Studio or Python `mujoco.viewer`. Studio is an independent application
+and plugin framework layered over Filament's retained/asynchronous `mjrf`
+API. OpenGL, Vulkan, headless/software and WebGL are Studio/Filament backends,
+not values of the current Plant `readbackMode`. WebGL is a browser/WASM path
+and is not a native MATLAB MEX renderer.
+
+The 4.1 API audit found no source use of the removed `mjContact.H`,
+`flg_coneHessian` argument, `geom_solmix` or `flex_solmix`. All S-function,
+helper-MEX and shared renderer C++ units compile against the 4.1 headers.
+The 4.1 runtime, plugin, generated-target, behavior-baseline, WSL, native
+Linux and Pi runtime gates remain release acceptance criteria.
+
+An isolated Windows C-ABI benchmark of the shipped models loaded the 4.0 and
+4.1 DLLs in separate processes. MuJoCo 4.1 reported `mj_version() = 4001000`;
+the dummy model improved from 27.05 to 23.15 microseconds/step and the Gen3
+model from 50.43 to 47.78 microseconds/step (about 14.4% and 5.3%). These are
+physics-only measurements, not Simulink camera/sample timings.
+
+4.1-specific behavior to verify:
+
+- CPU stepping performance versus the 4.0 benchmark, especially the
+  camera-dominated matrix where upstream kernel gains may be diluted by
+  rendering and pixel packing;
+- free/tracking orthographic camera semantics after 4.1 began deriving the
+  view height from camera distance and `global/fovy`;
+- classic-renderer behavior for fisheye/distorted fixed cameras;
+- cable and flex trajectories only where new 4.1 examples use the affected
+  features;
+- Filament RGB/depth/segmentation parity, if it is used experimentally.
+
+Studio/Filament feasibility is tracked separately from the production 4.1
+upgrade. A later in-process backend must own a `mjrfContext`, retained model
+resources, render targets and asynchronous read requests, and must first
+solve the missing binary-library linkage. The existing `mjr_*` PBO helper
+does not transfer to that path. Classic OpenGL remains the default.
 
 ## MuJoCo 4.0 Compatibility Review (2026-11-09)
 

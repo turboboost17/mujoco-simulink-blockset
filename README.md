@@ -25,7 +25,7 @@ Useful for,
 - ROS&reg; Toolbox&trade; (optional)
 
 MATLAB R2024b or newer is recommended. Install MATLAB with the above products and then proceed to set up MuJoCo blocks.
-- MuJoCo 4.0.0
+- MuJoCo 4.1.0
 - GLFW 3.3.7 (3.4 optional)
 
 *Note - You will need to rebuild the S-Function when using a source checkout because the repository does not track generated binary files.*
@@ -34,7 +34,7 @@ When upgrading MuJoCo, restart MATLAB before installing and rebuilding.
 All MEX files, plugins and generated ROS 2 executables must use the same
 SDK; replacing only the runtime DLL/shared object is not supported.
 The installer verifies the pinned MuJoCo archive SHA-256 before extraction.
-See the [4.0 upgrade notes](ROADMAP.md#mujoco-40-upgrade-notes) for migration
+See the [4.1 upgrade notes](ROADMAP.md#mujoco-41-upgrade-notes) for migration
 and validation details.
 
 ## Release Tags
@@ -123,6 +123,21 @@ Sensors are output as a Simulink Bus.
 
 RGB and Depth buffers from cameras are output as vectors. These can be decoded to Simulink image/matrix using the RGB and Depth Parser blocks.  This version supports orthographic depth cameras with accurate depth measurements from inside the Depth Parser blocks.  Depth is linearized to metres in the render worker using the selected MJCF
 camera's perspective or orthographic projection automatically.
+
+The shipped plant still uses MuJoCo's classic OpenGL renderer
+(`mjr_render`/`mjr_readPixels`) through a GLFW-owned context. `readbackMode`
+chooses between direct classic-OpenGL readback and an optional PBO path; it
+does not select a Vulkan, WebGL or Filament backend.
+
+MuJoCo Studio and `mujoco.viewer` are separate viewer/application layers built
+on the retained, asynchronous Filament `mjrf` renderer. Filament can target
+OpenGL, Vulkan, WebGL, headless and software paths, but integrating it into a
+Simulink S-function requires a separate renderer lifecycle and readback
+contract. The official 4.1.0 binary release provides the standalone Studio
+application, headers and assets, but its `mujoco.dll` does not export the
+`mjrf_*` symbols. A direct Filament integration therefore requires a separate
+MuJoCo/Filament source build or an external Studio process. The 4.1 upgrade
+keeps classic OpenGL as the production default.
 
 The Plant's **Offscreen MSAA samples** option uses the MJCF `offsamples`
 setting at `-1` (default). Set it to `0` to disable multisampling for
@@ -335,11 +350,12 @@ Steps for building/rebuilding the C-MEX S-Function code. These instructions are 
 Benchmarks use `tests/perf/bench_render.m` on a development Windows PC
 (GTX 580, MATLAB R2025a). Each value is the median of three runs of
 execution time per physics sample (the benchmark model's timestep is 0.1 s),
-with image logging disabled. The "before" column is MuJoCo 4.0 with the
-original renderer; the "current" column is this release. Your numbers will
-differ with GPU, driver and model.
+with image logging disabled. These remain the validated MuJoCo 4.0 camera
+measurements until the 4.1 MEX/runtime is installed and rebuilt; the
+"optimized" column is the native-layout renderer before the 4.1 runtime bump.
+Your numbers will differ with GPU, driver and model.
 
-| Case | 4.0 before (ms/sample) | Current (ms/sample) |
+| Case | 4.0 original (ms/sample) | 4.0 optimized (ms/sample) |
 |---|---:|---:|
 | No cameras | 0.057 | 0.053 |
 | Two 640x480 RGB cameras | 21.97 | 11.32 |
@@ -350,6 +366,11 @@ differ with GPU, driver and model.
 | 1280x720 + 640x480, raw ports (no parsers) | 37.51 | 47.97 |
 | Same, with all six parsers | 154.69 | 47.31 |
 | Same, one camera update per second | 8.95 | 8.03 |
+
+The MuJoCo 4.1 DLL improved isolated C-API physics stepping on this Windows
+development machine from 27.05 to 23.15 microseconds/step for `dummy.xml`
+and from 50.43 to 47.78 microseconds/step for the Gen3 model. These are
+physics-only A/B results; they are not Simulink camera/readback timings.
 
 The raw-port mixed-resolution case is slower. Image packing now happens in
 the render worker, so a model that reads raw camera ports pays that cost on

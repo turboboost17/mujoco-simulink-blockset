@@ -27,8 +27,13 @@ classdef t_ROS2_Linux < matlab.unittest.TestCase
             host = t_ROS2_Linux.linuxHost();
             testCase.assumeNotEmpty(host, ...
                 'Linux ROS2 target host not configured (set MJ_ROS2_LINUX_HOST or create the device profile)');
-            [status, ~] = system(t_ROS2_Linux.pingCommand(host));
-            testCase.assumeEqual(status, 0, sprintf('Linux ROS2 target %s not reachable', host));
+            testCase.assumeTrue(t_ROS2_Linux.sshReachable(), ...
+                sprintf('Linux ROS2 target %s not reachable over SSH', host));
+            testCase.assertNotEmpty(t_ROS2_Linux.sshOutput('command -v c++ || true'), ...
+                sprintf(['Linux ROS2 target %s has no C++ compiler. ' ...
+                'If build-essential is already installed, reinstall g++/gcc ' ...
+                'to repair broken or missing compiler files, then rerun the ' ...
+                'deployment gate.'], host));
         end
 
         function deployBuildsOnLinux(testCase)
@@ -37,8 +42,13 @@ classdef t_ROS2_Linux < matlab.unittest.TestCase
             host = t_ROS2_Linux.linuxHost();
             testCase.assumeNotEmpty(host, ...
                 'Linux ROS2 target host not configured (set MJ_ROS2_LINUX_HOST or create the device profile)');
-            [status, ~] = system(t_ROS2_Linux.pingCommand(host));
-            testCase.assumeEqual(status, 0, sprintf('Linux ROS2 target %s not reachable', host));
+            testCase.assumeTrue(t_ROS2_Linux.sshReachable(), ...
+                sprintf('Linux ROS2 target %s not reachable over SSH', host));
+            testCase.assertNotEmpty(t_ROS2_Linux.sshOutput('command -v c++ || true'), ...
+                sprintf(['Linux ROS2 target %s has no C++ compiler. ' ...
+                'If build-essential is already installed, reinstall g++/gcc ' ...
+                'to repair broken or missing compiler files, then rerun the ' ...
+                'deployment gate.'], host));
 
             modelPath = which('mj_monitorTune_ROS.slx');
             testCase.assumeNotEmpty(modelPath, 'mj_monitorTune_ROS.slx not on path');
@@ -99,12 +109,19 @@ classdef t_ROS2_Linux < matlab.unittest.TestCase
                 t_ROS2_Linux.profileName() + ".mat");
         end
 
-        function command = pingCommand(host)
-            if ispc
-                command = sprintf('ping -n 1 -w 1000 %s', host);
-            else
-                command = sprintf('ping -c 1 -W 1 %s', host);
-            end
+        function reachable = sshReachable()
+            response = t_ROS2_Linux.sshOutput('printf mj_ok');
+            reachable = contains(response, 'mj_ok');
+        end
+
+        function output = sshOutput(command)
+            profilePath = t_ROS2_Linux.profilePath();
+            assert(isfile(profilePath), 'Linux device profile not found.');
+            profileData = load(profilePath, 'profile');
+            prefs = profileData.profile.ROS2DevicePrefs;
+            device = ros.codertarget.internal.ssh2client( ...
+                prefs.Hostname, prefs.Username, prefs.Password, prefs.SSHPort);
+            output = strtrim(execute(device, command));
         end
     end
 end
