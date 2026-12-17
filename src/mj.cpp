@@ -744,7 +744,14 @@ guiErrCodes MujocoGUI::initInThread(offscreenSize *offSize, bool stopAtOffScreen
     }
 
     window = glfwCreateWindow(800, 800, "Simulation", NULL, NULL);
-    if( !window ) 
+    if(!window && target == MJ_OFFSCREEN)
+    {
+        // NVIDIA GLX under PRIME render offload may only expose double-buffered configs.
+        // Offscreen cameras render into MuJoCo's framebuffer, so the window buffer mode is immaterial.
+        glfwWindowHint(GLFW_DOUBLEBUFFER, GLFW_TRUE);
+        window = glfwCreateWindow(800, 800, "Simulation", NULL, NULL);
+    }
+    if(!window)
     {
         exited = true;
         return WINDOW_CREATION_FAILED;
