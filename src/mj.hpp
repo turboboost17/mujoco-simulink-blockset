@@ -16,12 +16,22 @@
 #include <thread>
 #include <atomic>
 #include <memory>
+#include <stdexcept>
 #include "semaphore.hpp"
 #include "pixel_readback.hpp"
 
 // using namespace std::chrono_literals;
 
 mjModel* mj_loadXMLWithPlugins(const std::string& file, const mjVFS* vfs, char* error, int error_sz);
+class MuJoCoFatalError final : public std::runtime_error
+{
+public:
+    explicit MuJoCoFatalError(const std::string& message) :
+        std::runtime_error(message)
+    {
+    }
+};
+void installMuJoCoErrorHandler();
 extern std::recursive_mutex glfwMutex;
 
 class sensorInterface
@@ -182,7 +192,8 @@ enum guiErrCodes
     OFFSCREEN_TARGET_NOT_SUPPORTED,
     RGBD_BUFFER_ALLOC_FAILED,
     GLFW_INIT_FAILED,
-    PIXEL_READBACK_FAILED
+    PIXEL_READBACK_FAILED,
+    MUJOCO_FATAL_ERROR
 };
 
 class MujocoGUI

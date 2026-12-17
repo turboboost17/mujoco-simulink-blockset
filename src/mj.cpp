@@ -18,8 +18,14 @@ std::recursive_mutex glfwMutex;
 
 namespace
 {
+std::once_flag errorHandlerOnce;
 std::mutex pluginLoadMutex;
 bool pluginLibrariesLoaded = false;
+
+[[noreturn]] void mujocoErrorHandler(const char* message)
+{
+    throw MuJoCoFatalError(message && message[0] ? message : "MuJoCo reported an unspecified fatal error.");
+}
 
 void addCandidate(std::vector<std::filesystem::path>& candidates, const std::filesystem::path& candidate)
 {
@@ -158,8 +164,16 @@ void loadPluginLibrariesForXml(const std::string& xmlFile)
 
 using std::shared_ptr;
 
+void installMuJoCoErrorHandler()
+{
+    std::call_once(errorHandlerOnce, [] {
+        mju_user_error = &mujocoErrorHandler;
+    });
+}
+
 mjModel* mj_loadXMLWithPlugins(const std::string& file, const mjVFS* vfs, char* error, int error_sz)
 {
+    installMuJoCoErrorHandler();
     if(mj_version() != mjVERSION_HEADER)
     {
         std::snprintf(error, error_sz,
@@ -167,8 +181,16 @@ mjModel* mj_loadXMLWithPlugins(const std::string& file, const mjVFS* vfs, char* 
             mjVERSION_HEADER, mj_version());
         return nullptr;
     }
-    loadPluginLibrariesForXml(file);
-    return mj_loadXML(file.c_str(), vfs, error, error_sz);
+    try
+    {
+        loadPluginLibrariesForXml(file);
+        return mj_loadXML(file.c_str(), vfs, error, error_sz);
+    }
+    catch(const MuJoCoFatalError& fatalError)
+    {
+        std::snprintf(error, error_sz, "MuJoCo fatal error: %s", fatalError.what());
+        return nullptr;
+    }
 }
 
 // Aligned malloc - Visual Studio Specific implementation

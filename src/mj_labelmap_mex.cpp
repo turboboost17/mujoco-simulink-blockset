@@ -52,6 +52,9 @@ public:
     void operator()(matlab::mex::ArgumentList outputs,
                     matlab::mex::ArgumentList inputs)
     {
+        installMuJoCoErrorHandler();
+        try
+        {
         // --- validate input --------------------------------------------------
         if (inputs.size() != 1) {
             error("One input required: path to MJCF XML file");
@@ -196,5 +199,10 @@ public:
         if (outputs.size() >= 9) outputs[8] = std::move(segNames);
         if (outputs.size() >= 10) outputs[9] = af.createScalar<double>(
                                                     static_cast<double>(nscenegeom));
+        }
+        catch(const MuJoCoFatalError& fatalError)
+        {
+            error(std::string("MuJoCo fatal error: ") + fatalError.what());
+        }
     }
 };

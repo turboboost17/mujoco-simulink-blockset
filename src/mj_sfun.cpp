@@ -129,6 +129,7 @@ class _StaticData
 
     guiErrCodes renderingInitErr = NO_ERR;
     mutex renderingInitErrMutex;
+    std::string renderingErrorMessage;
 
     std::thread renderingThread;
     std::atomic<bool> renderingThreadStarted = false;
@@ -149,6 +150,7 @@ class _StaticData
         mg.clear();
         mi.clear();
         renderingInitErr = NO_ERR;
+        renderingErrorMessage.clear();
         renderingThreadStarted = false;
         signalThreadExit = false;
 
@@ -174,6 +176,29 @@ bool cameraRequestPending()
 }
 
 std::atomic<unsigned long> activeSimulinkBlocksCount{0};
+
+template<typename Function>
+static void runSimulinkWithMuJoCoGuard(SimStruct* S, const char* phase, Function&& function)
+{
+    installMuJoCoErrorHandler();
+    try
+    {
+        function();
+    }
+    catch(const MuJoCoFatalError& error)
+    {
+        static thread_local std::string message;
+        message = "MuJoCo fatal error in " + std::string(phase) + ": " + error.what();
+        ssSetLocalErrorStatus(S, message.c_str());
+    }
+}
+
+static void setRenderingError(guiErrCodes code, const std::string& message)
+{
+    std::lock_guard<std::mutex> lock(sd.renderingInitErrMutex);
+    sd.renderingInitErr = code;
+    sd.renderingErrorMessage = message;
+}
 
 /* mi and mg data within are protected already by mutexes
     But the vector as a whole is not protected.
@@ -517,7 +542,7 @@ static void mdlInitializeSampleTimes(SimStruct *S)
 
 // MODEL START - RESOURCE ALLOCATION ----------------------------------------------
 #define MDL_START
-static void mdlStart(SimStruct *S)
+static void mdlStartImpl(SimStruct *S)
 {
     activeSimulinkBlocksCount++; // used to track and free resources later
 
@@ -778,8 +803,15 @@ static void mdlStart(SimStruct *S)
 
 }
 
+static void mdlStart(SimStruct *S)
+{
+    runSimulinkWithMuJoCoGuard(S, "mdlStart", [&] {
+        mdlStartImpl(S);
+    });
+}
+
 #define MDL_UPDATE
-static void mdlUpdate(SimStruct *S, int_T tid)
+static void mdlUpdateImpl(SimStruct *S, int_T tid)
 {
     int miIndex = ssGetIWorkValue(S, MI_IW_IDX);
     if (miIndex < 0 || miIndex >= (int)sd.mi.size() || !sd.mi[miIndex] ||
@@ -814,7 +846,14 @@ static void mdlUpdate(SimStruct *S, int_T tid)
     miTemp->step(uVec);
 }
 
-void renderingThreadFcn()
+static void mdlUpdate(SimStruct *S, int_T tid)
+{
+    runSimulinkWithMuJoCoGuard(S, "mdlUpdate", [&] {
+        mdlUpdateImpl(S, tid);
+    });
+}
+
+void renderingThreadFcnImpl()
 {
     // should run only after all initialization is done for mg.
     
@@ -1006,13 +1045,43 @@ void renderingThreadFcn()
     glfwTerminate();
 }
 
+void renderingThreadFcn()
+{
+    installMuJoCoErrorHandler();
+    try
+    {
+        renderingThreadFcnImpl();
+    }
+    catch(const MuJoCoFatalError& error)
+    {
+        setRenderingError(MUJOCO_FATAL_ERROR,
+            "MuJoCo fatal error in the rendering thread: " + std::string(error.what()));
+        sd.signalThreadExit = true;
+        for(const auto& model : sd.mi)
+        {
+            model->shouldCameraRenderNow = false;
+            model->cameraSync.release();
+        }
+        wakeRenderer();
+    }
+}
+
 static bool rendererHasError(SimStruct* S)
 {
     std::lock_guard<std::mutex> lock(sd.renderingInitErrMutex);
     if(sd.renderingInitErr == NO_ERR) return false;
-    ssSetLocalErrorStatus(S, sd.renderingInitErr == PIXEL_READBACK_FAILED ?
-        "MuJoCo pixel readback failed. Select Direct readback and check the renderer diagnostic." :
-        "MuJoCo rendering initialization failed. Check OpenGL support and camera settings.");
+    static thread_local std::string message;
+    if(sd.renderingInitErr == MUJOCO_FATAL_ERROR)
+    {
+        message = sd.renderingErrorMessage;
+    }
+    else
+    {
+        message = sd.renderingInitErr == PIXEL_READBACK_FAILED ?
+            "MuJoCo pixel readback failed. Select Direct readback and check the renderer diagnostic." :
+            "MuJoCo rendering initialization failed. Check OpenGL support and camera settings.";
+    }
+    ssSetLocalErrorStatus(S, message.c_str());
     return true;
 }
 
@@ -1035,7 +1104,7 @@ static void copyCameraOutputs(SimStruct* S, const shared_ptr<MujocoModelInstance
     }
 }
 
-static void mdlOutputs(SimStruct *S, int_T tid)
+static void mdlOutputsImpl(SimStruct *S, int_T tid)
 {
     int miIndex = ssGetIWorkValue(S, MI_IW_IDX);
     if (miIndex < 0 || miIndex >= (int)sd.mi.size() || !sd.mi[miIndex] ||
@@ -1199,7 +1268,14 @@ static void mdlOutputs(SimStruct *S, int_T tid)
     copyCameraOutputs(S, miTemp);
 }
 
-static void mdlTerminate(SimStruct *S)
+static void mdlOutputs(SimStruct *S, int_T tid)
+{
+    runSimulinkWithMuJoCoGuard(S, "mdlOutputs", [&] {
+        mdlOutputsImpl(S, tid);
+    });
+}
+
+static void mdlTerminateImpl(SimStruct *S)
 {
     sd.signalThreadExit = true;
     wakeRenderer();
@@ -1220,6 +1296,13 @@ static void mdlTerminate(SimStruct *S)
         
         sd.deleter();
     }
+}
+
+static void mdlTerminate(SimStruct *S)
+{
+    runSimulinkWithMuJoCoGuard(S, "mdlTerminate", [&] {
+        mdlTerminateImpl(S);
+    });
 }
 
 #ifdef  MATLAB_MEX_FILE    /* Is this file being compiled as a MEX-file? */

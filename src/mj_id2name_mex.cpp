@@ -21,6 +21,9 @@ private:
 public:
     void operator()(matlab::mex::ArgumentList outputs, matlab::mex::ArgumentList inputs) 
     {
+        installMuJoCoErrorHandler();
+        try
+        {
         // Check inputs
         if (inputs.size() != 3) {
             error("Three inputs required: model, objectType, and objectID");
@@ -68,6 +71,11 @@ public:
             outputs[0] = af.createCharArray(name);
         } else {
             outputs[0] = af.createCharArray("");
+        }
+        }
+        catch(const MuJoCoFatalError& fatalError)
+        {
+            error(std::string("MuJoCo fatal error: ") + fatalError.what());
         }
     }
 };
