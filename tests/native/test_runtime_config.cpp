@@ -9,6 +9,8 @@ int main()
     const auto zero = parseGeneratedRuntimeConfig("0", nullptr);
     const auto offscreen = parseGeneratedRuntimeConfig("OFFSCREEN", nullptr);
     const auto unchanged = parseGeneratedRuntimeConfig("viewer", "");
+    const auto cameraSelection = parseGeneratedRuntimeConfig(
+        nullptr, nullptr, " front,overview,front ", "overview,missing");
 
     if(unset.rendering != GeneratedRenderingOverride::UNCHANGED ||
         !unset.xmlFile.empty() ||
@@ -18,7 +20,14 @@ int main()
         zero.rendering != GeneratedRenderingOverride::NONE ||
         offscreen.rendering != GeneratedRenderingOverride::OFFSCREEN ||
         unchanged.rendering != GeneratedRenderingOverride::UNCHANGED ||
-        !unchanged.xmlFile.empty())
+        !unchanged.xmlFile.empty() ||
+        cameraSelection.cameras.size() != 2 ||
+        cameraSelection.cameras[0] != "front" ||
+        cameraSelection.cameras[1] != "overview" ||
+        cameraSelection.cameraSkip.size() != 2 ||
+        cameraShouldRender(cameraSelection, "front") != true ||
+        cameraShouldRender(cameraSelection, "overview") != false ||
+        cameraShouldRender(cameraSelection, "side") != false)
     {
         std::cerr << "Generated runtime configuration parsing failed." << std::endl;
         return 1;

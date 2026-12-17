@@ -216,6 +216,7 @@ int MujocoModelInstance::initCameras()
     for(int camIndex=0; camIndex<ncams; camIndex++)
     {
         offscreenCam.push_back(std::make_shared<MujocoGUI>());
+        cameraRenderEnabled.push_back(true);
 
         guiErrCodes offscreenStatus = offscreenCam[camIndex]->init(this, MJ_OFFSCREEN);
         if(offscreenStatus != NO_ERR)

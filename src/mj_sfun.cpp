@@ -401,6 +401,74 @@ static void logGeneratedRuntimeOverride(const char* variable, const std::string&
     std::fprintf(stdout, "[MuJoCo] %s: %s\n", variable, value.c_str());
     std::fflush(stdout);
 }
+
+static std::string joinCameraNames(const std::vector<std::string>& cameras)
+{
+    std::string result;
+    for(const auto& camera : cameras)
+    {
+        if(!result.empty())
+        {
+            result += ",";
+        }
+        result += camera;
+    }
+    return result;
+}
+
+static void applyGeneratedCameraSelection(
+    SimStruct* S, const shared_ptr<MujocoModelInstance>& model,
+    const GeneratedRuntimeConfig& config)
+{
+    if(config.cameras.empty() && config.cameraSkip.empty())
+    {
+        return;
+    }
+
+    const mjModel* mujocoModel = model->get_m();
+    std::vector<std::string> cameraNames;
+    for(int cameraIndex = 0; cameraIndex < mujocoModel->ncam; ++cameraIndex)
+    {
+        cameraNames.emplace_back(
+            mujocoModel->names + mujocoModel->name_camadr[cameraIndex]);
+    }
+
+    const auto validate = [&](const std::vector<std::string>& requested) {
+        for(const auto& camera : requested)
+        {
+            if(std::find(cameraNames.begin(), cameraNames.end(), camera) == cameraNames.end())
+            {
+                static thread_local std::string message;
+                message = "Generated camera override names an unknown MuJoCo camera: " + camera;
+                ssSetLocalErrorStatus(S, message.c_str());
+                return false;
+            }
+        }
+        return true;
+    };
+    if(!validate(config.cameras) || !validate(config.cameraSkip))
+    {
+        return;
+    }
+
+    model->cameraRenderEnabled.resize(cameraNames.size(), true);
+    for(size_t cameraIndex = 0; cameraIndex < cameraNames.size(); ++cameraIndex)
+    {
+        model->cameraRenderEnabled[cameraIndex] =
+            cameraShouldRender(config, cameraNames[cameraIndex]);
+    }
+
+    if(!config.cameras.empty())
+    {
+        logGeneratedRuntimeOverride(
+            "MUJOCO_SIMULINK_CAMERAS", joinCameraNames(config.cameras));
+    }
+    if(!config.cameraSkip.empty())
+    {
+        logGeneratedRuntimeOverride(
+            "MUJOCO_SIMULINK_CAMERA_SKIP", joinCameraNames(config.cameraSkip));
+    }
+}
 #endif
 
 int getIntParam(SimStruct *S, int index)
@@ -650,6 +718,13 @@ static void mdlStart(SimStruct *S)
          ssSetLocalErrorStatus(S, initErr.c_str());
        return;
     }
+#ifndef MATLAB_MEX_FILE
+    applyGeneratedCameraSelection(S, sd.mi[miIndex], runtimeConfig);
+    if(ssGetLocalErrorStatus(S))
+    {
+        return;
+    }
+#endif
 
     if(!runtimeConfig.xmlFile.empty() &&
         (sd.mi[miIndex]->ci.count != static_cast<unsigned>(getIntParam(S, CONTROL_LENGTH_INDEX)) ||
@@ -967,14 +1042,26 @@ void renderingThreadFcn()
                 bool rendered = true;
                 for(int camIndex=0; camIndex<miTemp->offscreenCam.size(); camIndex++)
                 {
+                    if(camIndex < static_cast<int>(miTemp->cameraRenderEnabled.size()) &&
+                        !miTemp->cameraRenderEnabled[camIndex])
+                    {
+                        continue;
+                    }
                     auto status = miTemp->offscreenCam[camIndex]->loopInThread();
                     rendered = rendered && (status == 0);
                 }
                 if(rendered)
                 {
-                    for(const auto& camera : miTemp->offscreenCam)
+                    for(size_t camIndex = 0; camIndex < miTemp->offscreenCam.size(); ++camIndex)
                     {
-                        rendered = (camera->finishCameraImages() == 0) && rendered;
+                        if(camIndex < miTemp->cameraRenderEnabled.size() &&
+                            !miTemp->cameraRenderEnabled[camIndex])
+                        {
+                            continue;
+                        }
+                        rendered =
+                            (miTemp->offscreenCam[camIndex]->finishCameraImages() == 0) &&
+                            rendered;
                     }
                 }
                 if(rendered)
