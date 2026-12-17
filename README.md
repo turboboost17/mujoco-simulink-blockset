@@ -254,6 +254,65 @@ ros2 topic pub --once /mujoco/set_pause std_msgs/msg/Bool "{data: true}"
 ros2 topic pub --once /mujoco/reset_world std_msgs/msg/Empty "{}"
 ```
 
+### ROS 2 hardware-in-the-loop deployment
+
+Large camera messages can put ROS 2 publication and transport work on the
+generated model's step thread. When benchmarking real-time behavior, account
+for the middleware and subscriber topology separately from MuJoCo:
+
+- With `rmw_fastrtps`, Jazzy's synchronous publication mode can make a raw
+  camera publish wait for transport work. A downstream-only deployment can
+  benchmark `RMW_FASTRTPS_PUBLICATION_MODE=ASYNCHRONOUS` and compare loop
+  rate, latency and delivery. This is a middleware setting, not a guarantee
+  of lossless delivery.
+- A subscriber on the same host with loaned/shared-memory transport can have
+  materially lower overhead than a remote subscriber. Large raw images sent
+  across a network may be dropped under load; monitor subscriber sequence
+  counts rather than inferring delivery from node startup or `ros2 topic list`.
+- The generated node's base rate is driven by a wall-clock timer and a
+  counting semaphore. If work overruns, the node does not run ahead on its
+  own, but it can fall behind and catch up in a burst. Use step-time and
+  publication-time traces before closing a hardware loop.
+- Keep a recorder close to the node for hardware validation. A local
+  subscriber receiving every frame does not prove that a remote subscriber
+  receives every frame.
+
+These behaviors depend on the selected RMW implementation, QoS profile,
+transport, subscriber location and host load. They are not MuJoCo Plant
+errors, but they can dominate the observed ROS 2 camera rate.
+
+### Migrating generated nodes from 3.12 to 4.1
+
+Regenerate and rebuild a model when moving from the 3.12 runtime to 4.1:
+do not deploy a 3.12-generated executable with 4.1 headers or shared
+libraries. The MEX files, plugins and generated target must all use the same
+MuJoCo version.
+
+The main model-level changes to review are:
+
+- **Raw camera layout.** Plant image ports now contain upright MATLAB
+  column-major data. Remove older raw-port interleave permutations, vertical
+  flips and OpenGL depth conversion; the stock parser blocks already use
+  the new layout.
+- **Xacro names.** Generated actuators use the joint name instead of
+  `<joint>_ctrl`, and the accelerometer name is `imu_accel` instead of
+  `imu_acc`. Cached artifacts are refreshed automatically, but downstream
+  topic, bus and controller wiring may need the new names.
+- **Camera lifecycle.** At the 4.1 baseline, every configured camera renders
+  at each camera tick. Cameras within one Plant instance share one hidden
+  GLFW/OpenGL context and one scene-geometry update, but still retain
+  separate view state and output slices.
+- **Contact behavior.** The blockset does not use the 4.1-removed
+  `mjContact.H`, cone-Hessian argument, `geom_solmix` or `flex_solmix`.
+  Tight-clearance scenes, convex-decomposed meshes and light or free-body
+  contacts should nevertheless be rebaselined against 4.1 because contact
+  parameter mixing and solver/contact internals changed. Compare penetration,
+  contact force, trajectory and real-time margin rather than only model
+  startup.
+
+For the full 4.1 API audit, renderer constraints and contact/solver review,
+see the [4.1 upgrade notes](ROADMAP.md#mujoco-41-upgrade-notes).
+
 ### Xacro/URDF to MJCF Naming
 
 `generate_mujoco_from_xacro_workspace` follows the [`mujoco_ros2_control`](https://github.com/ros-controls/mujoco_ros2_control) conventions, so a controller can be tested against the Simulink plant and the ROS 2 simulator with the same names:

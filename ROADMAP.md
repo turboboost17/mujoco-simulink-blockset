@@ -412,6 +412,13 @@ resources, render targets and asynchronous read requests, and must first
 solve the missing binary-library linkage. The existing `mjr_*` PBO helper
 does not transfer to that path. Classic OpenGL remains the default.
 
+The README's 3.12-to-4.1 migration checklist and ROS 2 hardware-in-the-loop
+notes should be kept with the release. In particular, regenerated 4.1 code
+uses a shared hidden OpenGL window per Plant camera set, but the baseline
+still renders every configured camera at each camera tick. Remote Fast DDS
+subscribers, large raw-image QoS and generated-node catch-up behavior can
+affect real-time rate independently of the renderer.
+
 ## MuJoCo 4.0 Compatibility Review (2026-11-09)
 
 Review target: [4.0.0](https://github.com/google-deepmind/mujoco/releases/tag/4.0.0),
