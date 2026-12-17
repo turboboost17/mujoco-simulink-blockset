@@ -178,10 +178,13 @@ read only by generated code; MATLAB MEX simulation keeps the mask settings.
 |  | `offscreen` | Disable the viewer but retain the configured camera outputs. A display/GL context is still required. |
 |  | unset or any other value | Keep the generated Plant settings. |
 | `MUJOCO_SIMULINK_XML` | path or file name | Resolve and load this MJCF instead of the generated model's `xmlFile`. |
+| `MUJOCO_SIMULINK_CAMERAS` | comma-separated camera names | Render only these cameras. All other camera slices stay zero. |
+| `MUJOCO_SIMULINK_CAMERA_SKIP` | comma-separated camera names | Skip these cameras and leave their slices at zero. A skip wins over the allowlist. |
 
 The override scene must preserve the generated control and sensor interface.
 Keep the same cameras and dimensions when camera outputs are used. The node
 prints a line for every applied override so deployment changes are visible.
+Camera names are case-sensitive; an unknown camera is a startup error.
 
 **Physics steps per sample** accepts `1..1000` (default `1`). The Plant
 holds the control input for that many MuJoCo steps and reports outputs at

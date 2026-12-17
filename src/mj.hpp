@@ -113,6 +113,7 @@ public:
 
     // cameras in the model instance
     std::vector<std::shared_ptr<MujocoGUI>> offscreenCam;
+    std::vector<bool> cameraRenderEnabled;
     
     // enable default contructor
     MujocoModelInstance() = default;
