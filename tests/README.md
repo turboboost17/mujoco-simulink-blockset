@@ -100,6 +100,9 @@ and README media alongside the source header.
 
 The native `native/test_runtime_config.cpp` probe verifies generated-runtime
 value parsing without a model or graphics context.
+The native `native/test_mujoco_error.cpp` probe calls `mju_error` directly
+and must exit normally after translating it to `MuJoCoFatalError`. Run it
+in a fresh process so a regression terminates only the probe, not MATLAB.
 
 Compare readback methods with `bench_render(ReadbackMode="Auto")` and
 `bench_render(ReadbackMode="Direct")`. Paired development-GPU results were

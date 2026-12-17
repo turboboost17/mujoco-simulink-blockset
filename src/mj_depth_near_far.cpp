@@ -15,6 +15,9 @@ class MexFunction: public matlab::mex::Function
     void operator()
     (matlab::mex::ArgumentList outputs, matlab::mex::ArgumentList inputs) 
     {
+        installMuJoCoErrorHandler();
+        try
+        {
 
         using namespace matlab::data;
         using namespace matlab::mex;
@@ -52,7 +55,11 @@ class MexFunction: public matlab::mex::Function
 
         outputs[0] = af.createScalar(znear);
         outputs[1] = af.createScalar(zfar);
-
+        }
+        catch(const MuJoCoFatalError& fatalError)
+        {
+            printError(std::string("MuJoCo fatal error: ") + fatalError.what());
+        }
     }
 
     void displayOnMATLAB(std::ostringstream& stream) 

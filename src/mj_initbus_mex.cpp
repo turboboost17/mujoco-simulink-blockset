@@ -27,6 +27,9 @@ class MexFunction: public matlab::mex::Function
     void operator()
     (matlab::mex::ArgumentList outputs, matlab::mex::ArgumentList inputs) 
     {
+        installMuJoCoErrorHandler();
+        try
+        {
         // serialize this function as it accesses files and base workspace
         // Donot want one call of this function to delete a temporary base workspace variable while another instance is still using it
         
@@ -123,7 +126,11 @@ class MexFunction: public matlab::mex::Function
         }
 
         // displayOnMATLAB(stream);   
-
+        }
+        catch(const MuJoCoFatalError& fatalError)
+        {
+            printError(std::string("MuJoCo fatal error: ") + fatalError.what());
+        }
     }
 
     int cameraOverrideValue(const std::vector<int>& values, int camIndex)
