@@ -166,6 +166,23 @@ and no pre-reset frame leaks through. Waiting for an unfinished frame is
 bounded by the same 30 s rendering timeout. Generated targets retain their
 existing asynchronous, nonblocking camera behavior.
 
+### Generated-code runtime overrides
+
+Generated ROS 2 and other Simulink Coder targets can change the baked Plant
+rendering or scene settings without regenerating code. These variables are
+read only by generated code; MATLAB MEX simulation keeps the mask settings.
+
+| Variable | Accepted values | Effect |
+| --- | --- | --- |
+| `MUJOCO_SIMULINK_RENDERING` | `none`, `off`, `0` | Disable the viewer and all camera rendering. Image ports stay zero and no OpenGL context is initialized. |
+|  | `offscreen` | Disable the viewer but retain the configured camera outputs. A display/GL context is still required. |
+|  | unset or any other value | Keep the generated Plant settings. |
+| `MUJOCO_SIMULINK_XML` | path or file name | Resolve and load this MJCF instead of the generated model's `xmlFile`. |
+
+The override scene must preserve the generated control and sensor interface.
+Keep the same cameras and dimensions when camera outputs are used. The node
+prints a line for every applied override so deployment changes are visible.
+
 **Physics steps per sample** accepts `1..1000` (default `1`). The Plant
 holds the control input for that many MuJoCo steps and reports outputs at
 `steps × MJCF timestep`; the physics timestep itself is unchanged. For

@@ -4,6 +4,7 @@
 #include "simstruc.h"
 
 #include "mj.hpp"
+#include "mj_runtime_config.hpp"
 #include <string>
 #include <stdio.h>
 #include <thread>
@@ -175,6 +176,13 @@ bool cameraRequestPending()
     });
 }
 
+bool rendererRequired()
+{
+    return !sd.mg.empty() || std::any_of(sd.mi.begin(), sd.mi.end(), [](const auto& mi) {
+        return !mi->offscreenCam.empty();
+    });
+}
+
 std::atomic<unsigned long> activeSimulinkBlocksCount{0};
 
 template<typename Function>
@@ -338,9 +346,13 @@ std::string getUtf8Param(SimStruct *S, int index)
 #endif
 }
 
-std::string getXmlFilePath(SimStruct *S)
+std::string getXmlFilePath(SimStruct *S, const std::string& overridePath = {})
 {
     std::string filePath = getUtf8Param(S, XML_PARAM_INDEX);
+    if(!overridePath.empty())
+    {
+        filePath = overridePath;
+    }
 
 #ifdef __linux__
     struct stat st;
@@ -407,6 +419,14 @@ std::string getXmlFilePath(SimStruct *S)
 
     return filePath;
 }
+
+#ifndef MATLAB_MEX_FILE
+static void logGeneratedRuntimeOverride(const char* variable, const std::string& value)
+{
+    std::fprintf(stdout, "[MuJoCo] %s: %s\n", variable, value.c_str());
+    std::fflush(stdout);
+}
+#endif
 
 int getIntParam(SimStruct *S, int index)
 {
@@ -547,11 +567,21 @@ static void mdlStartImpl(SimStruct *S)
     activeSimulinkBlocksCount++; // used to track and free resources later
 
     // RESOURCE ALLOCATION...
-    std::string file = getXmlFilePath(S);
+    GeneratedRuntimeConfig runtimeConfig;
+#ifndef MATLAB_MEX_FILE
+    runtimeConfig = readGeneratedRuntimeConfig();
+#endif
+    std::string file = getXmlFilePath(S, runtimeConfig.xmlFile);
     if(ssGetLocalErrorStatus(S))
     {
         return;
     }
+#ifndef MATLAB_MEX_FILE
+    if(!runtimeConfig.xmlFile.empty())
+    {
+        logGeneratedRuntimeOverride("MUJOCO_SIMULINK_XML", file);
+    }
+#endif
     const mxArray* samplesParam = ssGetSFcnParam(S, OFFSCREEN_SAMPLES_INDEX);
     const double samples = mxIsNumeric(samplesParam) && !mxIsComplex(samplesParam) ?
         mxGetScalar(samplesParam) : std::numeric_limits<double>::quiet_NaN();
@@ -622,6 +652,20 @@ static void mdlStartImpl(SimStruct *S)
         renderSeg = (mxGetScalar(segOptMx) != 0);
     }
     bool shouldInitCam = (renderRGB || renderDepth || renderSeg);
+#ifndef MATLAB_MEX_FILE
+    if(runtimeConfig.rendering == GeneratedRenderingOverride::NONE)
+    {
+        renderRGB = false;
+        renderDepth = false;
+        renderSeg = false;
+        shouldInitCam = false;
+        logGeneratedRuntimeOverride("MUJOCO_SIMULINK_RENDERING", "none");
+    }
+    else if(runtimeConfig.rendering == GeneratedRenderingOverride::OFFSCREEN)
+    {
+        logGeneratedRuntimeOverride("MUJOCO_SIMULINK_RENDERING", "offscreen");
+    }
+#endif
     
     // MODEL INIT
         if(sd.mi[miIndex]->initMdl(file, shouldInitCam, false) != 0)
@@ -630,6 +674,15 @@ static void mdlStartImpl(SimStruct *S)
          initErr = "Unable to load MuJoCo model: " + file + "\n" + sd.mi[miIndex]->lastError;
          ssSetLocalErrorStatus(S, initErr.c_str());
        return;
+    }
+
+    if(!runtimeConfig.xmlFile.empty() &&
+        (sd.mi[miIndex]->ci.count != static_cast<unsigned>(getIntParam(S, CONTROL_LENGTH_INDEX)) ||
+         sd.mi[miIndex]->si.scalarCount != static_cast<unsigned>(getIntParam(S, SENSOR_LENGTH_INDEX))))
+    {
+        ssSetLocalErrorStatus(S,
+            "MUJOCO_SIMULINK_XML must preserve the generated model's control and sensor interfaces.");
+        return;
     }
 
     // MODEL DATA INIT
@@ -746,6 +799,12 @@ static void mdlStartImpl(SimStruct *S)
     if(strcmp(renderingTypeStr, "Local") == 0) renderingType = RENDERING_LOCAL;
     else if(strcmp(renderingTypeStr, "Global") == 0) renderingType = RENDERING_GLOBAL;
     else renderingType = RENDERING_NONE;
+#ifndef MATLAB_MEX_FILE
+    if(runtimeConfig.rendering != GeneratedRenderingOverride::UNCHANGED)
+    {
+        renderingType = RENDERING_NONE;
+    }
+#endif
 
     sd.mgInitMutex.lock();
     if(renderingType == RENDERING_LOCAL || renderingType == RENDERING_GLOBAL)
@@ -1104,6 +1163,25 @@ static void copyCameraOutputs(SimStruct* S, const shared_ptr<MujocoModelInstance
     }
 }
 
+static void clearDisabledCameraOutputs(SimStruct* S, const shared_ptr<MujocoModelInstance>& mi)
+{
+    if(!mi->renderRGB)
+    {
+        std::fill_n(static_cast<uint8_t*>(ssGetOutputPortSignal(S, RGB_PORT_INDEX)),
+            ssGetOutputPortWidth(S, RGB_PORT_INDEX), static_cast<uint8_t>(0));
+    }
+    if(!mi->renderDepth)
+    {
+        std::fill_n(static_cast<float*>(ssGetOutputPortSignal(S, DEPTH_PORT_INDEX)),
+            ssGetOutputPortWidth(S, DEPTH_PORT_INDEX), 0.0f);
+    }
+    if(!mi->renderSeg)
+    {
+        std::fill_n(static_cast<uint8_t*>(ssGetOutputPortSignal(S, SEGMENTATION_PORT_INDEX)),
+            ssGetOutputPortWidth(S, SEGMENTATION_PORT_INDEX), static_cast<uint8_t>(0));
+    }
+}
+
 static void mdlOutputsImpl(SimStruct *S, int_T tid)
 {
     int miIndex = ssGetIWorkValue(S, MI_IW_IDX);
@@ -1115,6 +1193,7 @@ static void mdlOutputsImpl(SimStruct *S, int_T tid)
     }
 
     auto &miTemp = sd.mi[miIndex]; 
+    clearDisabledCameraOutputs(S, miTemp);
     [[maybe_unused]] bool restartCameraPipeline = false;
 
     // INITIAL STATE / RESET (applied before outputs so they reflect the new state in this step)
@@ -1192,7 +1271,7 @@ static void mdlOutputsImpl(SimStruct *S, int_T tid)
     y[index] = static_cast<double>(nSensors); // last element is a dummy to handle empty sensor case
 
     // mdlOutputs precedes mdlUpdate; initialization/reset can request a frame immediately.
-    if(!sd.renderingThreadStarted)
+    if(!sd.renderingThreadStarted && rendererRequired())
     {
         sd.renderingThreadStarted = true;
         sd.renderingThread = std::thread(renderingThreadFcn);
