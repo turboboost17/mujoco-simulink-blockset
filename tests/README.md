@@ -98,6 +98,9 @@ readback paths through real cameras, including depth inversion and BGRA
 channel packing. The package includes the benchmark/native-test folders
 and README media alongside the source header.
 
+The native `native/test_runtime_config.cpp` probe verifies generated-runtime
+value parsing without a model or graphics context.
+
 Compare readback methods with `bench_render(ReadbackMode="Auto")` and
 `bench_render(ReadbackMode="Direct")`. Paired development-GPU results were
 11.14/11.03 ms/sample for RGB 640x480, 17.58/17.43 for depth, and
